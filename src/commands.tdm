@@ -269,10 +269,20 @@ export fn clean(ctx: Ctx): number {
 export fn list(ctx: Ctx): number {
   const lines: string[] = [];
   for (const p of ctx.locked.paths) {
-    lines.push(p.name + " " + "path " + p.path);
+    let entry = "";
+    for (const dir of ctx.root.depDirs) {
+      const dep = mf.load(dir);
+      if (dep.name === p.name) { entry = dep.entry; }
+    }
+    lines.push(p.name + " " + "path " + p.path + (entry.length > 0 ? "  entry " + entry : ""));
   }
   for (const p of ctx.locked.packages) {
-    lines.push(p.name + " " + p.version + " " + p.url);
+    let entry = "";
+    const vendored = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (fs.exists(u.join(vendored, "package.tdm"))) {
+      try { entry = mf.load(vendored).entry; } catch (e) { entry = ""; }
+    }
+    lines.push(p.name + " " + p.version + " " + p.url + (entry.length > 0 ? "  entry " + entry : ""));
   }
   lines.sort();
   for (const line of lines) { u.line(line); }
@@ -304,6 +314,11 @@ export fn verify(ctx: Ctx): number {
   const badLink = withBins(ctx, "verify");
   if (badLink.length > 0) {
     u.eline("loki: " + badLink + " — not verified");
+    bad = bad + 1;
+  }
+  const badMod = withModules(ctx, "verify");
+  if (badMod.length > 0) {
+    u.eline("loki: " + badMod + " — not verified");
     bad = bad + 1;
   }
   for (const p of ctx.locked.paths) {
@@ -445,6 +460,92 @@ fn withBins(ctx: Ctx, run: string): string {
   return "";
 }
 
+// ---- installed modules: `lib/<name>/` so a bare import resolves ------------
+
+fn copyTree(from: string, to: string): void {
+  fs.mkdir(to, { recursive: true });
+  const listing = fs.readdir(from, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name === "build" || name === ".git") { continue; }
+    const src = from + "/" + name;
+    const dest = to + "/" + name;
+    let isDir = listing.types[i] === "dir";
+    if (listing.types[i] !== "dir" && listing.types[i] !== "file") {
+      const st = fs.stat(src);
+      isDir = st.isDirectory;
+    }
+    if (isDir) { copyTree(src, dest); continue; }
+    fs.cp(src, dest);
+  }
+}
+
+// A package a bare `import "<name>"` can find: the loader reads
+// `<prefix>/lib/<name>/package.tdm` and follows its `entry`.
+export fn installModule(prefix: string, m: mf.Manifest): void {
+  const dest = u.join(prefix, "lib/" + m.name);
+  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+  copyTree(m.dir, dest);
+}
+
+export fn uninstallModule(prefix: string, name: string): void {
+  const dest = u.join(prefix, "lib/" + name);
+  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+}
+
+// "" when the module resolves or is not installed at all, else the reason a
+// bare import of it would fail.
+export fn badModule(prefix: string, name: string): string {
+  const dest = u.join(prefix, "lib/" + name);
+  if (!fs.exists(dest)) { return ""; }
+  try {
+    const installed = mf.load(dest);
+    if (!fs.exists(u.join(dest, installed.entry))) {
+      return "lib/" + name + "/" + installed.entry + " is missing, so a bare import of " + name + " will not resolve";
+    }
+  } catch (e) {
+    return "lib/" + name + " is not importable: " + String(e);
+  }
+  return "";
+}
+
+fn withModules(ctx: Ctx, run: string): string {
+  const prefix = prefixDir();
+  const seen: string[] = [];
+  if (run === "install") { installModule(prefix, ctx.root); }
+  seen.push(ctx.root.name);
+  for (const dir of ctx.root.depDirs) {
+    const dep = mf.load(dir);
+    if (run === "install") { installModule(prefix, dep); }
+    if (run === "verify") {
+      const problem = badModule(prefix, dep.name);
+      if (problem.length > 0) { return problem; }
+    }
+    seen.push(dep.name);
+  }
+  for (const p of ctx.locked.packages) {
+    let already = false;
+    for (const n of seen) { if (n === p.name) { already = true; } }
+    if (already) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (run === "install") {
+      if (!fs.exists(u.join(dir, "package.tdm"))) {
+        throw new Error("cannot install " + p.name + ": vendor/" + p.name + " has no package.tdm");
+      }
+      installModule(prefix, mf.load(dir));
+    }
+    if (run === "verify") {
+      const problem = badModule(prefix, p.name);
+      if (problem.length > 0) { return problem; }
+    }
+  }
+  if (run === "verify") {
+    const problem = badModule(prefix, ctx.root.name);
+    if (problem.length > 0) { return problem; }
+  }
+  return "";
+}
+
 export fn install(ctx: Ctx): number {
   const previous = lock.exists(ctx.opts.dir) ? lock.read(ctx.opts.dir) : lock.empty(ctx.root.catalog);
   if (ctx.opts.locked) {
@@ -466,6 +567,7 @@ export fn install(ctx: Ctx): number {
   const installed = ctx;
   installed.locked = fresh;
   withBins(installed, "install");
+  withModules(installed, "install");
   return 0;
 }
 
@@ -534,10 +636,16 @@ export fn remove(ctx: Ctx, name: string): number {
   if (!found) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
   for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
     const dep = mf.load(ctx.root.depDirs[i]);
-    if (dep.name === name) { uninstallOne(prefixDir(), name, dep.bins, dep.links); }
+    if (dep.name === name) {
+      uninstallOne(prefixDir(), name, dep.bins, dep.links);
+      uninstallModule(prefixDir(), name);
+    }
   }
   for (const p of ctx.locked.packages) {
-    if (p.name === name) { uninstallOne(prefixDir(), name, p.bins, p.links); }
+    if (p.name === name) {
+      uninstallOne(prefixDir(), name, p.bins, p.links);
+      uninstallModule(prefixDir(), name);
+    }
   }
   fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
   const reread = mf.load(ctx.root.dir);

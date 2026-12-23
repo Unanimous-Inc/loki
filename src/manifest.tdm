@@ -105,7 +105,19 @@ export fn load(dirIn: string): Manifest {
   if (name.length === 0) {
     throw new Error("package.tdm: a package needs a name");
   }
-  const entry = strOf(field(root, "entry"), "src/main.tdm");
+  const entryNode = field(root, "entry");
+  if (entryNode.kind === "none") {
+    throw new Error("package.tdm: " + name + " declares no entry — a bare import of \"" + name
+      + "\" has nothing to resolve to; add `entry = \"src/lib.tdm\"`");
+  }
+  const entry = strOf(entryNode, "");
+  if (entry.length === 0) {
+    throw new Error("package.tdm: " + name + " has an empty entry; name the module a bare import of \""
+      + name + "\" resolves to");
+  }
+  if (!fs.exists(u.join(dir, entry))) {
+    throw new Error("package.tdm: " + name + "'s entry " + entry + " is not a file in " + dir);
+  }
 
   const deps = strList(field(root, "deps"));
   const depDirs: string[] = [];
