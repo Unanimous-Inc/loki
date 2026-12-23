@@ -1,0 +1,7 @@
+# redis: a RESP client for Tandem, RESP2 and RESP3, written in tandem over net.
+# `loki add redis` installs this repository at its default branch.
+name    = "redis"
+repo    = "Unanimous-Inc/redis-tandem"
+branch  = "main"
+entry   = "src/main.tdm"
+license = "MIT"
