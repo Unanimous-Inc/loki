@@ -188,15 +188,42 @@ so you can see what a bare import resolves to, and `verify` fails when an
 installed entry or link is missing or points somewhere else. `loki remove`
 takes the module and every link back out, leaving no dangling name on `PATH`.
 
-## What is not in this build
+## The catalog and the registry
 
-The registry half: catalog resolution over https, fetching and unpacking
-tarballs, and `add`/`update` against a catalog. This build resolves path
-dependencies (which is what a workspace is) and consumes a lockfile that
-resolution wrote; `loki add <path>` and `loki install` maintain the lock for
-path dependencies, and a `require` entry that is not already locked is refused
-by name instead of being guessed. The lockfile format above is complete, so the
-fetch path lands in it without a format change.
+A registry package is named in `package.tdm` under `require` and resolved
+against the catalog in `catalog`:
+
+```toml
+name     = "app"
+entry    = "src/main.tdm"
+compiler = "4.12.0"
+catalog  = "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"
+deps     = []
+require  = [{ name = "ansi", version = "0.1.0" }]
+```
+
+The catalog is one `name version url sha256` line per published version.
+Resolution takes the highest version at or above the manifest's floor in the
+same major version.
+
+```
+$ loki add ansi
+     Added ansi 0.1.0 from https://…/index.tdm
+
+$ loki install
+     Wrote loki.lock: 0 path dependency(ies), 1 locked package(s)
+```
+
+`add <name>` records the resolved version in `require`, downloads the tarball
+to `vendor/<name>`, checks its bytes against the catalog's sha256 **before**
+anything is unpacked, and writes the version, url, sha256, unpacked tree digest
+and the package's own requirements into `loki.lock`. A tarball whose checksum
+does not match is refused and leaves `vendor/<name>` untouched. `install`
+fetches every locked requirement whose vendor tree is missing or no longer
+matches the lock.
+
+`verify` is still offline: it recomputes each `vendor/<name>` tree digest and
+refuses a tree that was edited after it was fetched.
 
 ## Proof
 
