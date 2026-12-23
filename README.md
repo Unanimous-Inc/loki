@@ -222,6 +222,20 @@ does not match is refused and leaves `vendor/<name>` untouched. `install`
 fetches every locked requirement whose vendor tree is missing or no longer
 matches the lock.
 
+```
+$ loki update
+     Updated loki.lock: 0 path dependency(ies), 2 locked package(s)
+
+$ loki remove ansi
+     Removed ansi
+```
+
+`update` looks every requirement up in the catalog again and moves it to the
+highest version at or above its floor in the same major version, replacing
+`vendor/<name>` and rewriting the lock. `remove <name>` takes a registry
+requirement out of `package.tdm`, deletes its vendor tree, and rewrites the
+lock.
+
 `verify` is still offline: it recomputes each `vendor/<name>` tree digest and
 refuses a tree that was edited after it was fetched.
 
