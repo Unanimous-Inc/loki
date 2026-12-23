@@ -1,0 +1,222 @@
+name: Release
+
+# A release starts from a tag and from nothing else: pushing vX.Y.Z publishes
+# that tree, and the dispatch path re-runs an existing tag for a release that
+# failed after the tag was pushed. It never creates a tag.
+#
+#   push of a vX.Y.Z tag -> preflight, linux, publish
+#   workflow_dispatch     -> the same, from the tag v<version> named as input
+#
+# One archive per release: loki-<version>-linux-x86_64.tar.gz, with SHA256SUMS
+# beside it. `loki update` fetches both, hashes the archive against SHA256SUMS
+# and refuses a mismatch before anything on disk is touched, the same rule
+# `tandem update` holds to.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (the tag v<version> must already exist)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the version and tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          else
+            tag="v${INPUT_VERSION#v}"
+          fi
+          version="${tag#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT-[0-9]+)?$'; then
+            echo "::error::'${version}' is not a version of the form X.Y.Z or X.Y.Z-SNAPSHOT-N"
+            exit 1
+          fi
+          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+          echo "releasing ${tag}"
+
+      - name: Fetch the tag from origin
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"; then
+            echo "::error::tag ${TAG} does not exist on origin; push the tag first, this workflow never creates one"
+            exit 1
+          fi
+          git log -1 --format='%h %s' "refs/tags/${TAG}^{commit}"
+
+      - name: The tag must be the version in src/main.tdm
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          declared=$(git show "refs/tags/${TAG}:src/main.tdm" | sed -n 's/^const VERSION = "\(.*\)";$/\1/p' | head -n 1)
+          if [ "$declared" != "$VERSION" ]; then
+            echo "::error::tag ${TAG} releases ${VERSION} but src/main.tdm at that tag says '${declared}'; bump VERSION, commit, then re-tag"
+            exit 1
+          fi
+          echo "VERSION at ${TAG} says ${declared}"
+
+      - name: The tagged commit must be on main
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::$(git log -1 --format='%h %s' "$commit") is not on main; refusing to release it"
+            exit 1
+          fi
+          echo "$(git log -1 --format='%h %s' "$commit") is on main"
+
+      - name: The release must not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release ${TAG} already exists; publishing again would replace its assets"
+            exit 1
+          fi
+          echo "no release ${TAG} yet"
+
+  linux:
+    name: Linux x86-64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install clang
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+
+      - name: Build tandem (the compiler loki is written in)
+        env:
+          TANDEM_TAG: v4.12.0
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$TANDEM_TAG" https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "$RUNNER_TEMP/tandem/bin" >> "$GITHUB_PATH"
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+
+      - name: Build loki
+        run: make
+
+      - name: The binary must run before it is packaged
+        run: |
+          set -euo pipefail
+          ./bin/loki --version
+
+      - name: Unit cases
+        run: make unit
+
+      - name: Command cases
+        run: make cli
+
+      - name: Package and checksums
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package
+          install -m 0755 bin/loki dist/package/loki
+          tar -czf "dist/loki-${VERSION}-linux-x86_64.tar.gz" -C dist/package loki
+          tar -tzf "dist/loki-${VERSION}-linux-x86_64.tar.gz"
+          work=$(mktemp -d)
+          tar -xzf "dist/loki-${VERSION}-linux-x86_64.tar.gz" -C "$work"
+          out=$("$work/loki" --version)
+          case "$out" in
+            *"$VERSION"*) echo "packaged loki answers: $out" ;;
+            *) echo "::error::packaged loki answered '$out', expected it to name $VERSION"; exit 1 ;;
+          esac
+          (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
+          sha256sum --check --strict dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/loki-*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [preflight, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          args=()
+          if printf '%s' "$VERSION" | grep -Eq -- '-SNAPSHOT-[0-9]+$'; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" \
+            --title "Loki ${VERSION}" \
+            --notes "$(cat <<NOTES
+          loki ${VERSION}, built from the tag ${TAG}.
+
+          \`loki-${VERSION}-linux-x86_64.tar.gz\` holds the \`loki\` binary; \`SHA256SUMS\` covers it.
+          \`loki update\` verifies the archive against it and refuses on a mismatch.
+          NOTES
+          )" \
+            "${args[@]}" \
+            dist/loki-${VERSION}-linux-x86_64.tar.gz \
+            dist/SHA256SUMS
