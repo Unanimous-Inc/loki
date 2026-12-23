@@ -55,6 +55,28 @@ scripts = [
 ]
 ```
 
+### Keys
+
+Every key loki reads, and nothing else — an unknown key is refused with its line
+number:
+
+| key | required | type | meaning |
+| --- | --- | --- | --- |
+| `name` | yes | string | the package name a bare import and the lock use |
+| `entry` | yes | string | the module `import … from "<name>"` resolves to; a manifest without one is refused by name |
+| `deps` | no | `string[]` | path dependencies, as written relative to the package |
+| `require` | no | `{ name, version }[]` | locked requirements, matched against `loki.lock` |
+| `compiler` | no | string | the compiler version the package expects |
+| `catalog` | no | string | the catalog the lock records |
+| `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
+| `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
+| `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
+| `bin` | no | `string[]` | artefacts `loki install` copies to `$PREFIX/apps/<name>/` and links into `$PREFIX/bin/` |
+| `links` | no | `string[]` | bare extra names that point at the first `bin` |
+
+`bin` entries are package-relative paths to built artefacts; each `links` name
+must be a bare name (no `/`) and needs a `bin` to point at.
+
 - **Kinds.** A `binary`, `test` or `benchmark` target compiles one executable per
   entry in `sources`. A `library` target compiles nothing: each of its files is
   typechecked, and the unit's artefact is a stamp. `roots` are directories whose
