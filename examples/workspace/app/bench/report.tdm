@@ -1,0 +1,7 @@
+import { inchesToMm } from "../../geometry/src/lib.tdm";
+import { roundTo } from "../../geometry/src/rounding.tdm";
+
+const began = Date.now();
+let total = 0;
+for (let i = 0; i < 100000; i++) { total = total + inchesToMm(i); }
+println("report: " + String(roundTo(total, 2)) + " mm in " + String(Date.now() - began) + " ms");

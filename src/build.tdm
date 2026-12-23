@@ -1,0 +1,279 @@
+// The executor: which units are stale, how many run at once, what a failure
+// does to the rest, and the summary line the user reads.
+
+import * as mf from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import { Graph, Unit } from "./graph.tdm";
+import * as g from "./graph.tdm";
+import * as u from "./util.tdm";
+import { Table } from "./util.tdm";
+import * as data from "./data.tdm";
+import { V, field, strOf } from "./data.tdm";
+
+export interface BuildCtx {
+  root: mf.Manifest;
+  locked: lock.Lock;
+  profile: string;
+  jobs: number;
+  verbose: boolean;
+  force: boolean;
+  compiler: string;
+}
+
+export interface UnitResult {
+  key: string;
+  status: string;   // "ok" | "failed" | "skipped"
+  code: number;
+  out: string;
+  err: string;
+  ms: number;
+}
+
+export interface Outcome {
+  total: number;
+  rebuilt: number;
+  cached: number;
+  failed: number;
+  skipped: number;
+  results: UnitResult[];
+}
+
+fn stateFile(buildDir: string): string {
+  return u.join(buildDir, "state.tdm");
+}
+
+export fn loadState(buildDir: string): u.Table {
+  const state = new u.Table();
+  const file = stateFile(buildDir);
+  if (!fs.exists(file)) { return state; }
+  const doc = data.parseFile(file);
+  const units = field(doc.root, "unit");
+  if (units.kind !== "arr") { return state; }
+  for (const item of units.items) {
+    const name = strOf(field(item, "name"), "");
+    if (name.length === 0) { continue; }
+    state.set(name, strOf(field(item, "fingerprint"), ""));
+  }
+  return state;
+}
+
+// The artefact paths the last run recorded, so a unit this command did not plan
+// keeps the path it was built to.
+fn artifacts(buildDir: string): Table {
+  const out = new Table();
+  const file = stateFile(buildDir);
+  if (!fs.exists(file)) { return out; }
+  const doc = data.parseFile(file);
+  const units = field(doc.root, "unit");
+  if (units.kind !== "arr") { return out; }
+  for (const item of units.items) {
+    out.set(strOf(field(item, "name"), ""), strOf(field(item, "artifact"), ""));
+  }
+  return out;
+}
+
+// Records a unit only once its artefact exists: the stamp is the evidence.
+// Entries for units this command did not plan are kept, so `loki run` does not
+// forget what `loki test` built.
+export fn saveState(buildDir: string, units: Unit[]): void {
+  const old = artifacts(buildDir);
+  const state = loadState(buildDir);
+  for (const unit of units) {
+    if (fs.exists(unit.artifact)) { state.set(unit.key, unit.fp); }
+  }
+  const keys: string[] = [];
+  for (let i = 0; i < state.size(); i = i + 1) { keys.push(state.keyAt(i)); }
+  for (let i = 1; i < keys.length; i = i + 1) {
+    const item = keys[i];
+    let j = i - 1;
+    while (j >= 0 && keys[j] > item) { keys[j + 1] = keys[j]; j = j - 1; }
+    keys[j + 1] = item;
+  }
+  let text = "# written by loki: one fingerprint per unit of the last build\n";
+  for (const key of keys) {
+    let artifact = old.get(key);
+    for (const unit of units) {
+      if (unit.key === key) { artifact = unit.artifact; }
+    }
+    text = text + "unit \"" + key + "\" {\n";
+    text = text + "  fingerprint = \"" + state.get(key) + "\"\n";
+    text = text + "  artifact    = \"" + artifact + "\"\n";
+    text = text + "}\n";
+  }
+  fs.mkdir(buildDir, { recursive: true });
+  fs.writeFile(stateFile(buildDir), text);
+}
+
+export fn stale(g: Graph, state: u.Table, force: boolean): Unit[] {
+  const out: Unit[] = [];
+  for (const unit of g.units) {
+    if (force) { out.push(unit); continue; }
+    if (state.get(unit.key) !== unit.fp) { out.push(unit); continue; }
+    if (!fs.exists(unit.artifact)) { out.push(unit); continue; }
+  }
+  return out;
+}
+
+fn blank(unit: Unit): UnitResult {
+  return { key: unit.key, status: "todo", code: 0, out: "", err: "", ms: 0 };
+}
+
+fn unitOf(units: Unit[], key: string): Unit {
+  for (const unit of units) {
+    if (unit.key === key) { return unit; }
+  }
+  return units[0];
+}
+
+fn noUnit(): Unit {
+  return { key: "", label: "", pkg: "", pkgDir: "", target: "", kind: "", rel: "", action: "", flags: [], artifact: "", deps: [], inputDigest: "", fp: "" };
+}
+
+fn nextReady(pending: Unit[], status: u.Table): Unit {
+  for (const unit of pending) {
+    const s = status.get(unit.key);
+    if (s !== "todo") { continue; }
+    let blocked = false;
+    let ready = true;
+    for (const dep of unit.deps) {
+      const ds = status.get(dep);
+      if (ds === "") { continue; }
+      const done = ds === "ok" || ds === "cached";
+      if (!done) {
+        if (ds === "failed" || ds === "skipped") { blocked = true; }
+        ready = false;
+      }
+    }
+    if (blocked) { status.set(unit.key, "skipped"); continue; }
+    if (ready) { return unit; }
+  }
+  return noUnit();
+}
+
+// Runs the stale units: `jobs` at a time, each one's output buffered until it
+// finishes, dependents held back, and one failure stopping everything that has
+// not started while the units already running finish.
+export async fn execute(ctx: BuildCtx, units: Unit[], jobs: number): Outcome {
+  const status = new u.Table();
+  const outBuf = new u.Table();
+  const errBuf = new u.Table();
+  const runningKeys: string[] = [];
+  const runningPids: number[] = [];
+  const started = new u.Table();
+  const results: UnitResult[] = [];
+  for (const unit of units) {
+    status.set(unit.key, "todo");
+    outBuf.set(unit.key, "");
+    errBuf.set(unit.key, "");
+  }
+
+  let halted = false;
+  // The compiler caches the runtime it links against in one directory shared by
+  // every process. Two processes that start on a cold cache both build it and
+  // write the same files, so the first unit always runs alone and the rest go
+  // `jobs` wide once it has made the cache.
+  let warm = jobs > 1 && units.length > 1;
+
+  for (;;) {
+    while (!halted && runningKeys.length < (warm ? 1 : jobs)) {
+      const unit = nextReady(units, status);
+      if (unit.key.length === 0) { break; }
+      status.set(unit.key, "running");
+      fs.mkdir(u.dir(unit.artifact), { recursive: true });
+      u.eline(verb(unit.action) + " " + unit.label);
+      let pid = 0;
+      try {
+        pid = process.spawn(ctx.compiler, argsFor(unit), { cwd: unit.pkgDir });
+      } catch (e) {
+        status.set(unit.key, "failed");
+        const r = blank(unit);
+        r.status = "failed";
+        r.code = 127;
+        r.err = String(e) + "\n";
+        results.push(r);
+        halted = true;
+        continue;
+      }
+      runningKeys.push(unit.key);
+      runningPids.push(pid);
+      started.set(unit.key, String(Date.now()));
+    }
+
+    if (runningKeys.length === 0) { break; }
+
+    let moved = false;
+    let index = 0;
+    while (index < runningKeys.length) {
+      const key = runningKeys[index];
+      const pid = runningPids[index];
+      const p = process.poll(pid, 1 << 20);
+      outBuf.set(key, outBuf.get(key) + p.stdout);
+      errBuf.set(key, errBuf.get(key) + p.stderr);
+      if (p.code === undefined) { index = index + 1; continue; }
+      const w = process.wait(pid);
+      runningKeys.splice(index, 1);
+      runningPids.splice(index, 1);
+      moved = true;
+      const unit = unitOf(units, key);
+      const r = blank(unit);
+      r.code = w.code === null ? 1 : w.code;
+      r.out = ctx.verbose ? outBuf.get(key) : "";
+      r.err = errBuf.get(key);
+      const began = started.get(key);
+      r.ms = began.length === 0 ? 0 : Date.now() - Number(began);
+      if (r.code === 0 && unit.action === "build" && !fs.exists(unit.artifact)) {
+        r.status = "failed";
+        r.err = r.err + "loki: the compiler exited 0 but wrote no " + unit.artifact + "\n";
+      } else if (r.code !== 0) {
+        r.status = "failed";
+      } else {
+        r.status = "ok";
+      }
+      if (r.status === "ok" && unit.action === "check") {
+        fs.writeFile(unit.artifact, unit.fp + "\n");
+      }
+      if (ctx.verbose && r.out.length > 0) { u.stderr(r.out); }
+      results.push(r);
+      status.set(key, r.status);
+      if (r.status === "failed") { halted = true; }
+    }
+    if (moved) { warm = false; }
+    if (!moved) { await delay(2); }
+  }
+
+  const outcome: Outcome = { total: units.length, rebuilt: 0, cached: 0, failed: 0, skipped: 0, results: [] };
+  for (const unit of units) {
+    const s = status.get(unit.key);
+    if (s === "ok") { outcome.rebuilt = outcome.rebuilt + 1; }
+    else if (s === "failed") { outcome.failed = outcome.failed + 1; }
+    else { outcome.skipped = outcome.skipped + 1; }
+  }
+  for (let i = 1; i < results.length; i = i + 1) {
+    const item = results[i];
+    let j = i - 1;
+    while (j >= 0 && results[j].key > item.key) { results[j + 1] = results[j]; j = j - 1; }
+    results[j + 1] = item;
+  }
+  outcome.results = results;
+  return outcome;
+}
+
+fn verb(action: string): string {
+  if (action === "check") { return "   Checking"; }
+  return "   Compiling";
+}
+
+export fn argsFor(unit: Unit): string[] {
+  const args: string[] = [];
+  if (unit.action === "check") {
+    args.push("check");
+    args.push(unit.rel);
+  } else {
+    args.push("build");
+    args.push(unit.rel);
+    args.push("-o");
+    args.push(unit.artifact);
+  }
+  for (const flag of unit.flags) { args.push(flag); }
+  return args;
+}

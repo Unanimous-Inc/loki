@@ -1,0 +1,7 @@
+export fn millimetres(value: number): string {
+  return String(value) + " mm";
+}
+
+export fn label(name: string): string {
+  return "[" + name + "]";
+}

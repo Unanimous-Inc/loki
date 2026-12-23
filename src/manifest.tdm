@@ -1,0 +1,271 @@
+// `package.tdm`: the one file the compiler already reads, extended with the
+// half a build system needs -- targets, per-profile compiler flags and named
+// scripts -- instead of a second manifest beside it.
+
+import { V, Doc, field, has, strOf, strList, parseFile } from "./data.tdm";
+import * as u from "./util.tdm";
+
+export interface Target {
+  name: string;
+  kind: string;      // "library" | "binary" | "test" | "benchmark"
+  sources: string[]; // one unit each
+  roots: string[];   // directories whose .tdm files are shared inputs
+}
+
+export interface Script {
+  name: string;
+  run: string;
+}
+
+export interface Req {
+  name: string;
+  version: string;
+}
+
+export interface Manifest {
+  dir: string;      // absolute, cleaned
+  file: string;     // absolute path of package.tdm
+  name: string;
+  entry: string;
+  compiler: string;
+  catalog: string;
+  deps: string[];   // as written in the manifest
+  depDirs: string[];// resolved against `dir`
+  requires: Req[];
+  targets: Target[];
+  scripts: Script[];
+  profiles: string[];
+  flags: string[][];
+  text: string;     // the file's bytes, for commands that edit one entry
+  doc: Doc;
+}
+
+export fn target(name: string, kind: string, sources: string[], roots: string[]): Target {
+  return { name: name, kind: kind, sources: sources, roots: roots };
+}
+
+export fn script(name: string, run: string): Script {
+  return { name: name, run: run };
+}
+
+export fn req(name: string, version: string): Req {
+  return { name: name, version: version };
+}
+
+export fn kinds(): string {
+  return "library, binary, test, benchmark";
+}
+
+export fn fileFor(dir: string): string {
+  return u.join(dir, "package.tdm");
+}
+
+export fn exists(dir: string): boolean {
+  return fs.exists(fileFor(dir));
+}
+
+fn atLine(text: string, offset: number): number {
+  let line = 1;
+  let i = 0;
+  while (i < offset && i < text.length) {
+    if (text[i] === "\n") { line = line + 1; }
+    i = i + 1;
+  }
+  return line;
+}
+
+fn knownKey(k: string): boolean {
+  if (k === "name" || k === "entry" || k === "deps" || k === "require") { return true; }
+  if (k === "compiler" || k === "catalog") { return true; }
+  if (k === "targets" || k === "scripts" || k === "profiles") { return true; }
+  return false;
+}
+
+export fn load(dirIn: string): Manifest {
+  const dir = u.clean(dirIn);
+  const file = fileFor(dir);
+  if (!fs.exists(file)) {
+    throw new Error("no package.tdm in " + dir);
+  }
+  const text = fs.readFile(file);
+  const doc = parseFile(file);
+  const root: V = doc.root;
+
+  for (const entry of doc.entries) {
+    if (!knownKey(entry.key)) {
+      throw new Error("package.tdm:" + String(atLine(text, entry.value.start))
+        + ": unknown key '" + entry.key + "' (name, entry, deps, require, compiler, catalog, targets, scripts, profiles)");
+    }
+  }
+
+  const name = strOf(field(root, "name"), "");
+  if (name.length === 0) {
+    throw new Error("package.tdm: a package needs a name");
+  }
+  const entry = strOf(field(root, "entry"), "src/main.tdm");
+
+  const deps = strList(field(root, "deps"));
+  const depDirs: string[] = [];
+  for (const dep of deps) { depDirs.push(u.abs(dep, dir)); }
+
+  const requires: Req[] = [];
+  const requireNode = field(root, "require");
+  if (requireNode.kind === "arr") {
+    for (const item of requireNode.items) {
+      const rn = strOf(field(item, "name"), "");
+      if (rn.length === 0) { throw new Error("package.tdm: a require entry needs a name"); }
+      requires.push(req(rn, strOf(field(item, "version"), "0.0.0")));
+    }
+  } else if (requireNode.kind !== "none") {
+    throw new Error("package.tdm: require must be an array of { name = \"...\", version = \"...\" }");
+  }
+
+  const targets: Target[] = [];
+  const targetsNode = field(root, "targets");
+  if (targetsNode.kind === "arr") {
+    const seen: string[] = [];
+    for (const item of targetsNode.items) {
+      const tn = strOf(field(item, "name"), "");
+      if (tn.length === 0) { throw new Error("package.tdm: a target needs a name"); }
+      for (const s of seen) {
+        if (s === tn) { throw new Error("package.tdm: two targets are named '" + tn + "'"); }
+      }
+      seen.push(tn);
+      const kind = strOf(field(item, "kind"), "binary");
+      if (kind !== "library" && kind !== "binary" && kind !== "test" && kind !== "benchmark") {
+        throw new Error("package.tdm: target '" + tn + "' has kind '" + kind + "', which is not one of: " + kinds());
+      }
+      const sources = strList(field(item, "sources"));
+      const roots = strList(field(item, "roots"));
+      if (sources.length === 0 && roots.length === 0) {
+        throw new Error("package.tdm: target '" + tn + "' names no sources and no roots");
+      }
+      if (kind !== "library" && sources.length === 0) {
+        throw new Error("package.tdm: target '" + tn + "' is a " + kind + " and needs at least one source");
+      }
+      if (kind === "library" && sources.length === 0 && roots.length > 0) {
+        // a library with roots only checks every .tdm under them
+      }
+      targets.push(target(tn, kind, sources, roots));
+    }
+  } else if (targetsNode.kind !== "none") {
+    throw new Error("package.tdm: targets must be an array of { name, kind, sources, roots }");
+  }
+  if (targets.length === 0) {
+    targets.push(target(name, "binary", [entry], [u.dir(entry)]));
+  }
+
+  const scripts: Script[] = [];
+  const scriptsNode = field(root, "scripts");
+  if (scriptsNode.kind === "arr") {
+    for (const item of scriptsNode.items) {
+      const sn = strOf(field(item, "name"), "");
+      const run = strOf(field(item, "run"), "");
+      if (sn.length === 0 || run.length === 0) {
+        throw new Error("package.tdm: a script needs a name and a run command");
+      }
+      scripts.push(script(sn, run));
+    }
+  } else if (scriptsNode.kind !== "none") {
+    throw new Error("package.tdm: scripts must be an array of { name, run }");
+  }
+
+  const profiles: string[] = [];
+  const flags: string[][] = [];
+  const profilesNode = field(root, "profiles");
+  if (profilesNode.kind === "arr") {
+    for (const item of profilesNode.items) {
+      const pn = strOf(field(item, "name"), "");
+      if (pn.length === 0) { throw new Error("package.tdm: a profile needs a name"); }
+      profiles.push(pn);
+      flags.push(strList(field(item, "flags")));
+    }
+  } else if (profilesNode.kind !== "none") {
+    throw new Error("package.tdm: profiles must be an array of { name, flags }");
+  }
+  if (profiles.length === 0) {
+    profiles.push("dev");
+    flags.push(["-O0"]);
+    profiles.push("release");
+    flags.push(["-O3"]);
+  }
+
+  const m: Manifest = {
+    dir: dir,
+    file: file,
+    name: name,
+    entry: entry,
+    compiler: strOf(field(root, "compiler"), ""),
+    catalog: strOf(field(root, "catalog"), ""),
+    deps: deps,
+    depDirs: depDirs,
+    requires: requires,
+    targets: targets,
+    scripts: scripts,
+    profiles: profiles,
+    flags: flags,
+    text: text,
+    doc: doc,
+  };
+  return m;
+}
+
+export fn hasProfile(m: Manifest, profile: string): boolean {
+  for (const p of m.profiles) {
+    if (p === profile) { return true; }
+  }
+  return false;
+}
+
+export fn flagsFor(m: Manifest, profile: string): string[] {
+  for (let i = 0; i < m.profiles.length; i++) {
+    if (m.profiles[i] === profile) { return m.flags[i]; }
+  }
+  throw new Error("package.tdm: no profile named '" + profile + "' (have: " + m.profiles.join(", ") + ")");
+}
+
+export fn findTarget(m: Manifest, name: string): Target {
+  for (const t of m.targets) {
+    if (t.name === name) { return t; }
+  }
+  throw new Error("package.tdm: no target named '" + name + "' in " + m.name);
+}
+
+// The target `loki run` picks with no `--target`: the first binary.
+export fn defaultBinary(m: Manifest): Target {
+  for (const t of m.targets) {
+    if (t.kind === "binary") { return t; }
+  }
+  throw new Error("package.tdm: " + m.name + " has no binary target to run");
+}
+
+export fn scriptNamed(m: Manifest, name: string): Script {
+  for (const s of m.scripts) {
+    if (s.name === name) { return s; }
+  }
+  throw new Error("package.tdm: " + m.name + " has no script named '" + name + "'");
+}
+
+// A version floor is read as three numbers; anything that is not three numbers
+// counts as zero, so a malformed floor cannot silently pass.
+export fn versionTriple(v: string): number[] {
+  const out: number[] = [0, 0, 0];
+  const parts = v.split(".");
+  for (let i = 0; i < 3 && i < parts.length; i++) {
+    const n = Number(parts[i]);
+    if (!Number.isInteger(n)) { return [0, 0, 0]; }
+    out[i] = n;
+  }
+  return out;
+}
+
+// Negative when a < b, zero when equal, positive when a > b.
+export fn compareVersions(a: string, b: string): number {
+  const x = versionTriple(a);
+  const y = versionTriple(b);
+  for (let i = 0; i < 3; i++) {
+    if (x[i] < y[i]) { return -1; }
+    if (x[i] > y[i]) { return 1; }
+  }
+  return 0;
+}

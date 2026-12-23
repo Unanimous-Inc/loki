@@ -1,0 +1,341 @@
+// The build graph: every unit of work a build can do, what each one depends on,
+// and one content fingerprint per unit.
+//
+// A unit is one compiler invocation. A library target's units are typechecks,
+// one per source file; a binary, test or benchmark target's units are one
+// executable per explicit source. A unit's fingerprint covers the target's whole
+// source set plus the digests of the packages it depends on, which is why a
+// change to a leaf module reaches exactly the units that compile it and no
+// others.
+
+import { Manifest, Target } from "./manifest.tdm";
+import { Lock } from "./lock.tdm";
+import { Pair } from "./util.tdm";
+import * as mf from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import * as u from "./util.tdm";
+
+export interface Pkg {
+  m: Manifest;
+  deps: string[];       // package names this one depends on
+  contribution: string; // digest of what a dependent compiles from this package
+}
+
+export interface Unit {
+  key: string;        // "pkg:target:rel", unique in the graph
+  label: string;      // "geometry lib src/lib.tdm"
+  pkg: string;
+  pkgDir: string;
+  target: string;
+  kind: string;       // library | binary | test | benchmark
+  rel: string;        // the unit's own source file, relative to pkgDir
+  action: string;     // "check" | "build"
+  flags: string[];
+  artifact: string;   // absolute
+  deps: string[];     // unit keys that must finish first
+  inputDigest: string;
+  fp: string;
+}
+
+export interface Graph {
+  root: Manifest;
+  profile: string;
+  buildDir: string;
+  pkgs: Pkg[];
+  units: Unit[];
+  order: string[];    // unit keys keyed by target, for the CLI
+}
+
+export fn pkgOf(m: Manifest, deps: string[], contribution: string): Pkg {
+  return { m: m, deps: deps, contribution: contribution };
+}
+
+export fn options(profile: string, target: string, check: boolean): PlanOptions {
+  return { profile: profile, target: target, check: check };
+}
+
+export interface PlanOptions {
+  profile: string;
+  target: string;     // "" for all
+  check: boolean;     // turn executables into typechecks
+}
+
+fn unitKey(pkg: string, target: string, rel: string): string {
+  return pkg + ":" + target + ":" + rel;
+}
+
+export fn slug(rel: string): string {
+  let out = "";
+  for (let i = 0; i < rel.length; i++) {
+    const c = rel[i];
+    out = out + (c === "/" ? "-" : c);
+  }
+  if (u.endsWith(out, ".tdm")) { out = out.slice(0, out.length - 4); }
+  return out;
+}
+
+// Every .tdm under a root directory, relative to the package.
+fn filesUnder(pkgDir: string, root: string, out: string[]): void {
+  const dir = u.join(pkgDir, root);
+  if (!fs.exists(dir)) {
+    throw new Error(root + " is named as a source root but does not exist in " + pkgDir);
+  }
+  const st = fs.stat(dir);
+  if (!st.isDirectory) {
+    if (u.endsWith(root, ".tdm")) { out.push(u.clean(root)); }
+    return;
+  }
+  for (const rel of u.tdmFiles(dir, "build")) {
+    out.push(u.clean(root.length === 0 ? rel : root + "/" + rel));
+  }
+}
+
+// A target's source set: its explicit sources plus every .tdm under its roots.
+export fn sourceSet(pkgDir: string, t: Target): string[] {
+  const out: string[] = [];
+  for (const s of t.sources) {
+    const p = u.join(pkgDir, s);
+    if (!fs.exists(p)) {
+      throw new Error("target '" + t.name + "' names " + s + ", which does not exist in " + pkgDir);
+    }
+    out.push(u.clean(s));
+  }
+  for (const r of t.roots) { filesUnder(pkgDir, r, out); }
+  const unique = u.dedupe(out);
+  unique.sort();
+  return unique;
+}
+
+// The module paths a file names in `import` statements, resolved against the
+// file's own directory. This is what makes the graph exact: a unit depends on
+// the files it compiles, and a change to a module nothing imports reaches no
+// unit at all.
+fn importsOf(file: string, seen: string[], out: string[]): void {
+  for (const s of seen) { if (s === file) { return; } }
+  seen.push(file);
+  if (!fs.exists(file)) { return; }
+  const text = fs.readFile(file);
+  const lines = text.split("\n");
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!u.startsWith(line, "import ")) { continue; }
+    const spec = firstQuoted(line);
+    if (spec.length === 0) { continue; }
+    if (!u.endsWith(spec, ".tdm")) { continue; }
+    const target = u.join(u.dir(file), spec);
+    out.push(target);
+    importsOf(target, seen, out);
+  }
+}
+
+fn firstQuoted(line: string): string {
+  const began = line.indexOf("\"");
+  if (began < 0) { return ""; }
+  const rest = line.slice(began + 1);
+  const ended = rest.indexOf("\"");
+  if (ended < 0) { return ""; }
+  return rest.slice(0, ended);
+}
+
+// A path written relative to the invocation root, so a fingerprint never holds
+// a machine's absolute prefix.
+fn rootRelative(path: string, rootDir: string): string {
+  if (u.startsWith(path, rootDir + "/")) { return path.slice(rootDir.length + 1); }
+  return path;
+}
+
+fn digestOf(pkgDir: string, rels: string[]): string {
+  const pairs: Pair[] = [];
+  for (const rel of rels) {
+    pairs.push(u.pair(rel, u.digestFile(u.join(pkgDir, rel))));
+  }
+  return u.pairsDigest(pairs, "files");
+}
+
+fn librarySources(p: Manifest): string[] {
+  const out: string[] = [];
+  for (const t of p.targets) {
+    if (t.kind !== "library") { continue; }
+    for (const rel of sourceSet(p.dir, t)) { out.push(rel); }
+  }
+  return u.dedupe(out);
+}
+
+// Loads the root package and everything it depends on, dependencies first.
+// Path dependencies come from `deps`; a locked registry package is taken from
+// `vendor/<name>` when it is installed, and named when it is not.
+export fn closure(root: Manifest, locked: Lock): Pkg[] {
+  const order: Pkg[] = [];
+  const seen: string[] = [];
+  const visiting: string[] = [];
+  visit(root, locked, order, seen, visiting, root.name);
+  return order;
+}
+
+fn visit(m: Manifest, locked: Lock, order: Pkg[], seen: string[], visiting: string[], top: string): void {
+  for (const name of visiting) {
+    if (name === m.name) {
+      throw new Error("package cycle: " + visiting.join(" -> ") + " -> " + m.name);
+    }
+  }
+  for (const name of seen) {
+    if (name === m.name) { return; }
+  }
+  visiting.push(m.name);
+  const deps: string[] = [];
+  for (const dir of m.depDirs) {
+    const dep = mf.load(dir);
+    deps.push(dep.name);
+    visit(dep, locked, order, seen, visiting, top);
+  }
+  for (const p of locked.packages) {
+    const dir = u.join(m.dir, "vendor/" + p.name);
+    if (!mf.exists(dir)) {
+      throw new Error(p.name + " " + p.version + " is locked but vendor/" + p.name
+        + " is not installed, and this build cannot fetch it");
+    }
+    const dep = mf.load(dir);
+    deps.push(dep.name);
+    visit(dep, locked, order, seen, visiting, top);
+  }
+  visiting.pop();
+  seen.push(m.name);
+  let files = librarySources(m);
+  if (files.length === 0) { files = u.tdmFiles(m.dir, "build"); }
+  order.push(pkgOf(m, deps, digestOf(m.dir, files)));
+}
+
+// Every package a package can see through its dependencies, itself excluded.
+fn closureOf(pkgs: Pkg[], name: string): string[] {
+  const out: string[] = [];
+  const seen: string[] = [];
+  grow(pkgs, name, out, seen);
+  return out;
+}
+
+fn grow(pkgs: Pkg[], name: string, out: string[], seen: string[]): void {
+  const p = packageNamed(pkgs, name);
+  for (const dep of p.deps) {
+    let known = false;
+    for (const s of seen) {
+      if (s === dep) { known = true; break; }
+    }
+    if (known) { continue; }
+    seen.push(dep);
+    out.push(dep);
+    grow(pkgs, dep, out, seen);
+  }
+}
+
+export fn packageNamed(pkgs: Pkg[], name: string): Pkg {
+  for (const p of pkgs) {
+    if (p.m.name === name) { return p; }
+  }
+  throw new Error("no package named " + name + " in the graph");
+}
+
+// The plan: every unit the current profile and target selection can run.
+export fn plan(root: Manifest, locked: Lock, opts: PlanOptions): Graph {
+  const flags = mf.flagsFor(root, opts.profile);
+  const buildDir = u.join(root.dir, "build/" + opts.profile);
+  const pkgs = closure(root, locked);
+  const units: Unit[] = [];
+
+  for (const p of pkgs) {
+    const isRoot = p.m.name === root.name;
+    for (const t of p.m.targets) {
+      if (!isRoot && t.kind !== "library") { continue; }
+      if (isRoot && opts.target.length > 0 && t.name !== opts.target) { continue; }
+      const set = sourceSet(p.m.dir, t);
+      const own: string[] = [];
+      if (t.kind === "library" || opts.check) {
+        for (const rel of set) { own.push(rel); }
+      } else {
+        for (const rel of t.sources) { own.push(u.clean(rel)); }
+      }
+      const depUnits: string[] = [];
+      for (const name of p.deps) {
+        const dep = packageNamed(pkgs, name);
+        for (const dt of dep.m.targets) {
+          if (dt.kind !== "library") { continue; }
+          for (const rel of sourceSet(dep.m.dir, dt)) {
+            depUnits.push(unitKey(dep.m.name, dt.name, rel));
+          }
+        }
+      }
+      for (const rel of own) {
+        const action = (t.kind === "library" || opts.check) ? "check" : "build";
+        const ext = action === "check" ? ".ok" : ".bin";
+        const artifact = u.join(buildDir, p.m.name + "/" + t.name + "/" + slug(rel) + ext);
+        const imports: string[] = [];
+        imports.push(u.join(p.m.dir, rel));
+        importsOf(u.join(p.m.dir, rel), [], imports);
+        const pairs: Pair[] = [];
+        for (const file of imports) {
+          if (!fs.exists(file)) { continue; }
+          pairs.push(u.pair(rootRelative(file, root.dir), u.digestFile(file)));
+        }
+        const input = u.pairsDigest(pairs, "imports");
+        const ownFp = u.sha("loki-unit/1\n" + action + "\n" + opts.profile + "\n" + flags.join(" ")
+          + "\n" + rel + "\n" + t.name + "\n" + input + "\n" + process.versions.tandem);
+        const unit: Unit = {
+          key: unitKey(p.m.name, t.name, rel),
+          label: p.m.name + " " + t.name + " " + rel,
+          pkg: p.m.name,
+          pkgDir: p.m.dir,
+          target: t.name,
+          kind: t.kind,
+          rel: rel,
+          action: action,
+          flags: flags,
+          artifact: artifact,
+          deps: depUnits,
+          inputDigest: input,
+          fp: ownFp,
+        };
+        units.push(unit);
+      }
+    }
+  }
+
+  sortUnits(units);
+  const order: string[] = [];
+  for (const unit of units) { order.push(unit.key); }
+  return { root: root, profile: opts.profile, buildDir: buildDir, pkgs: pkgs, units: units, order: order };
+}
+
+export fn sortUnits(units: Unit[]): void {
+  for (let i = 1; i < units.length; i = i + 1) {
+    const item = units[i];
+    let j = i - 1;
+    while (j >= 0 && units[j].key > item.key) { units[j + 1] = units[j]; j = j - 1; }
+    units[j + 1] = item;
+  }
+}
+
+export fn byKey(g: Graph, key: string): Unit {
+  for (const unit of g.units) {
+    if (unit.key === key) { return unit; }
+  }
+  throw new Error("no unit " + key + " in the graph");
+}
+
+export fn targetsOfKind(g: Graph, kind: string): string[] {
+  const out: string[] = [];
+  for (const unit of g.units) {
+    if (unit.kind !== kind) { continue; }
+    let known = false;
+    for (const s of out) { if (s === unit.target) { known = true; break; } }
+    if (!known) { out.push(unit.target); }
+  }
+  return out;
+}
+
+// Units of one target, in graph order.
+export fn unitsOf(g: Graph, target: string): Unit[] {
+  const out: Unit[] = [];
+  for (const unit of g.units) {
+    if (unit.target === target) { out.push(unit); }
+  }
+  return out;
+}

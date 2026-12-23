@@ -1,0 +1,293 @@
+// `loki.lock`: exact versions only, one fixed field order, entries sorted by
+// name. Two machines that resolve the same requirements write the same bytes,
+// and the build reads this file rather than resolving anything again.
+
+import { V, field, strOf, strList } from "./data.tdm";
+import * as data from "./data.tdm";
+import * as u from "./util.tdm";
+import { Manifest, Req } from "./manifest.tdm";
+import * as mf from "./manifest.tdm";
+
+export interface Locked {
+  name: string;
+  version: string;
+  url: string;
+  sha256: string;
+  tree: string;
+  requires: Req[];
+}
+
+export interface PathDep {
+  name: string;
+  path: string;   // as written in the manifest
+  dir: string;    // absolute, resolved
+}
+
+export interface Lock {
+  version: number;
+  catalog: string;
+  packages: Locked[];
+  paths: PathDep[];
+}
+
+export fn fileName(dir: string): string {
+  return u.join(dir, "loki.lock");
+}
+
+export fn exists(dir: string): boolean {
+  return fs.exists(fileName(dir));
+}
+
+export fn locked(name: string, version: string, url: string, digest: string, tree: string, requires: Req[]): Locked {
+  return { name: name, version: version, url: url, sha256: digest, tree: tree, requires: requires };
+}
+
+export fn pathDep(name: string, path: string, dir: string): PathDep {
+  return { name: name, path: path, dir: dir };
+}
+
+export fn empty(catalog: string): Lock {
+  return { version: 1, catalog: catalog, packages: [], paths: [] };
+}
+
+export fn read(dir: string): Lock {
+  const file = fileName(dir);
+  const doc = data.parseFile(file);
+  const root: V = doc.root;
+  const version = field(root, "lockfile");
+  if (version.kind === "none") {
+    throw new Error("loki.lock: no lockfile version; this file was not written by loki");
+  }
+  const lock = empty(strOf(field(root, "catalog"), ""));
+  lock.version = version.kind === "num" ? version.num : 0;
+
+  const packages = field(root, "package");
+  if (packages.kind === "arr") {
+    for (const item of packages.items) {
+      const name = strOf(field(item, "name"), "");
+      if (name.length === 0) { throw new Error("loki.lock: a package block has no name"); }
+      const requires: Req[] = [];
+      for (const r of field(item, "require").items) {
+        requires.push(mf.req(strOf(field(r, "name"), ""), strOf(field(r, "version"), "0.0.0")));
+      }
+      lock.packages.push(locked(
+        name,
+        strOf(field(item, "version"), "0.0.0"),
+        strOf(field(item, "url"), ""),
+        strOf(field(item, "sha256"), ""),
+        strOf(field(item, "tree"), ""),
+        requires,
+      ));
+    }
+  }
+
+  const paths = field(root, "path");
+  if (paths.kind === "arr") {
+    for (const item of paths.items) {
+      const name = strOf(field(item, "name"), "");
+      const path = strOf(field(item, "path"), "");
+      if (name.length === 0 || path.length === 0) {
+        throw new Error("loki.lock: a path block needs a name and a path");
+      }
+      lock.paths.push(pathDep(name, path, u.abs(path, dir)));
+    }
+  }
+  return lock;
+}
+
+fn quoted(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\"") { out = out + "\\\""; }
+    else if (c === "\\") { out = out + "\\\\"; }
+    else if (c === "\n") { out = out + "\\n"; }
+    else { out = out + c; }
+  }
+  return "\"" + out + "\"";
+}
+
+fn requireList(requires: Req[]): string {
+  if (requires.length === 0) { return "[]"; }
+  let out = "[";
+  for (let i = 0; i < requires.length; i++) {
+    if (i > 0) { out = out + ", "; }
+    out = out + "{ name = " + quoted(requires[i].name) + ", version = " + quoted(requires[i].version) + " }";
+  }
+  return out + "]";
+}
+
+// The lockfile's bytes. Sorted by name, fixed field order, one contiguous
+// block per dependency, so a change to one of them is one hunk in a diff.
+export fn render(lock: Lock): string {
+  // An interface array cannot reach `sort`'s comparator in this compiler, so
+  // the two lists are ordered by insertion, in place, on a copy of the caller's.
+  const packages: Locked[] = [];
+  for (const p of lock.packages) { packages.push(p); }
+  for (let i = 1; i < packages.length; i = i + 1) {
+    const item = packages[i];
+    let j = i - 1;
+    while (j >= 0 && packages[j].name > item.name) { packages[j + 1] = packages[j]; j = j - 1; }
+    packages[j + 1] = item;
+  }
+  const paths: PathDep[] = [];
+  for (const p of lock.paths) { paths.push(p); }
+  for (let i = 1; i < paths.length; i = i + 1) {
+    const item = paths[i];
+    let j = i - 1;
+    while (j >= 0 && paths[j].name > item.name) { paths[j + 1] = paths[j]; j = j - 1; }
+    paths[j + 1] = item;
+  }
+
+  let text = "lockfile = " + String(lock.version) + "\n";
+  if (lock.catalog.length > 0) {
+    text = text + "catalog = " + quoted(lock.catalog) + "\n";
+  }
+  for (const p of packages) {
+    text = text + "\n";
+    text = text + "package " + quoted(p.name) + " {\n";
+    text = text + "  version = " + quoted(p.version) + "\n";
+    text = text + "  url     = " + quoted(p.url) + "\n";
+    text = text + "  sha256  = " + quoted(p.sha256) + "\n";
+    text = text + "  tree    = " + quoted(p.tree) + "\n";
+    text = text + "  require = " + requireList(p.requires) + "\n";
+    text = text + "}\n";
+  }
+  for (const p of paths) {
+    text = text + "path " + quoted(p.name) + " { path = " + quoted(p.path) + " }\n";
+  }
+  return text;
+}
+
+export fn write(dir: string, lock: Lock): boolean {
+  const file = fileName(dir);
+  const text = render(lock);
+  if (fs.exists(file)) {
+    const old = fs.readFile(file);
+    if (old === text) { return false; }
+  }
+  fs.writeFile(file, text);
+  return true;
+}
+
+// `type path sha256` per entry in path order: the digest `verify` recomputes,
+// and the only one that can be checked without the network.
+export fn treeDigest(dir: string): string {
+  const out: string[] = [];
+  walkTree(dir, "", out);
+  out.sort();
+  let text = "";
+  for (const entry of out) { text = text + entry + "\n"; }
+  return u.sha(text);
+}
+
+fn walkTree(root: string, rel: string, out: string[]): void {
+  const here = rel.length === 0 ? root : root + "/" + rel;
+  const listing = fs.readdir(here, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name[0] === ".") { continue; }
+    const childRel = rel.length === 0 ? name : rel + "/" + name;
+    const kind = listing.types[i];
+    if (kind === "dir") { walkTree(root, childRel, out); continue; }
+    if (kind === "file") {
+      out.push("file " + childRel + " " + u.digestFile(here + "/" + name));
+      continue;
+    }
+    const st = fs.stat(here + "/" + name);
+    if (st.isDirectory) { walkTree(root, childRel, out); }
+    else { out.push("file " + childRel + " " + u.digestFile(here + "/" + name)); }
+  }
+}
+
+export fn find(lock: Lock, name: string): Locked {
+  for (const p of lock.packages) {
+    if (p.name === name) { return p; }
+  }
+  throw new Error("loki.lock: " + name + " is not locked");
+}
+
+export fn has(lock: Lock, name: string): boolean {
+  for (const p of lock.packages) {
+    if (p.name === name) { return true; }
+  }
+  return false;
+}
+
+export fn findPath(lock: Lock, name: string): PathDep {
+  for (const p of lock.paths) {
+    if (p.name === name) { return p; }
+  }
+  throw new Error("loki.lock: " + name + " is not locked");
+}
+
+// The requirement is satisfied by a locked entry when the entry is at or above
+// the floor and shares its major version -- the one range v1 has.
+export fn satisfies(floor: string, have: string): boolean {
+  const f = mf.versionTriple(floor);
+  const g = mf.versionTriple(have);
+  if (f[0] !== g[0]) { return false; }
+  return mf.compareVersions(have, floor) >= 0;
+}
+
+// Build the lock a manifest implies. Locked entries are carried over verbatim
+// when they still satisfy the floor, which is what makes the build deterministic
+// and offline; a requirement this build cannot place is named, not guessed.
+export fn resolve(m: Manifest, previous: Lock): Lock {
+  const lock = empty(m.catalog);
+  for (const r of m.requires) {
+    if (!has(previous, r.name)) {
+      throw new Error("loki.lock: " + r.name + " " + r.version
+        + " is required but not locked, and this build cannot resolve a registry package"
+        + " (loki.lock is written by resolution, and only path dependencies resolve here)");
+    }
+    const lockedItem = find(previous, r.name);
+    if (!satisfies(r.version, lockedItem.version)) {
+      throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + lockedItem.version + " is locked");
+    }
+    lock.packages.push(lockedItem);
+  }
+  for (let i = 0; i < m.deps.length; i++) {
+    const dir = m.depDirs[i];
+    const dep = mf.load(dir);
+    lock.paths.push(pathDep(dep.name, m.deps[i], dir));
+  }
+  return lock;
+}
+
+// Every requirement has an entry, every path dependency a marker, and nothing
+// is locked that nothing requires.
+export fn check(m: Manifest, lock: Lock): string {
+  for (const r of m.requires) {
+    if (!has(lock, r.name)) {
+      return r.name + " " + r.version + " is required in package.tdm but not locked";
+    }
+    const entry = find(lock, r.name);
+    if (!satisfies(r.version, entry.version)) {
+      return r.name + " " + r.version + " is required in package.tdm but " + entry.version + " is locked";
+    }
+  }
+  for (const p of lock.packages) {
+    let wanted = false;
+    for (const r of m.requires) {
+      if (r.name === p.name) { wanted = true; break; }
+    }
+    if (!wanted) { return p.name + " is locked but nothing requires it"; }
+  }
+  for (const dep of m.depDirs) {
+    const name = mf.load(dep).name;
+    let marked = false;
+    for (const p of lock.paths) {
+      if (p.name === name) { marked = true; break; }
+    }
+    if (!marked) { return "the path dependency " + name + " is not in loki.lock"; }
+  }
+  for (const p of lock.paths) {
+    let wanted = false;
+    for (const dep of m.depDirs) {
+      if (mf.load(dep).name === p.name) { wanted = true; break; }
+    }
+    if (!wanted) { return p.name + " is locked as a path dependency but is not in deps"; }
+  }
+  return "";
+}

@@ -1,0 +1,268 @@
+// Small things every command needs: paths, digests, directory walks, child
+// processes and the shapes the CLI prints.
+
+export interface Out {
+  code: number;
+  out: string;
+  err: string;
+  started: boolean;
+}
+
+export fn sha(text: string): string {
+  return crypto.sha256(text);
+}
+
+// A digest over `label rel digest` lines sorted by path, so two machines that
+// hold the same bytes produce the same string without ever comparing timestamps.
+export interface Pair {
+  rel: string;
+  digest: string;
+}
+
+export fn pair(rel: string, digest: string): Pair {
+  return { rel: rel, digest: digest };
+}
+
+export fn pairsDigest(pairs: Pair[], label: string): string {
+  const ordered: Pair[] = [];
+  for (const p of pairs) { ordered.push(p); }
+  for (let i = 1; i < ordered.length; i = i + 1) {
+    const item = ordered[i];
+    let j = i - 1;
+    while (j >= 0 && ordered[j].rel > item.rel) {
+      ordered[j + 1] = ordered[j];
+      j = j - 1;
+    }
+    ordered[j + 1] = item;
+  }
+  let text = label + "\n";
+  for (const p of ordered) {
+    text = text + p.rel + " " + p.digest + "\n";
+  }
+  return sha(text);
+}
+
+export fn join(a: string, b: string): string {
+  if (b.length === 0) { return a; }
+  if (b[0] === "/") { return clean(b); }
+  if (a.length === 0) { return clean(b); }
+  if (a[a.length - 1] === "/") { return clean(a + b); }
+  return clean(a + "/" + b);
+}
+
+// Collapse `.` and `..` without touching the filesystem, so a path in a lock or
+// in a printed diagnostic reads the same on every machine.
+export fn clean(p: string): string {
+  if (p === "") { return "."; }
+  const absolute = p[0] === "/";
+  const parts = p.split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === "" || part === ".") { continue; }
+    if (part === "..") {
+      if (out.length > 0 && out[out.length - 1] !== "..") { out.pop(); continue; }
+      if (absolute) { continue; }
+      out.push("..");
+      continue;
+    }
+    out.push(part);
+  }
+  let text = "";
+  for (const part of out) {
+    if (text.length === 0) { text = part; }
+    else { text = text + "/" + part; }
+  }
+  if (absolute) { return "/" + text; }
+  if (text.length === 0) { return "."; }
+  return text;
+}
+
+export fn abs(p: string, base: string): string {
+  if (p.length > 0 && p[0] === "/") { return clean(p); }
+  return join(base, p);
+}
+
+export fn base(p: string): string {
+  const c = clean(p);
+  if (c === "/") { return "/"; }
+  const parts = c.split("/");
+  return parts[parts.length - 1];
+}
+
+export fn dir(p: string): string {
+  const c = clean(p);
+  const at = c.lastIndexOf("/");
+  if (at < 0) { return "."; }
+  if (at === 0) { return "/"; }
+  return c.slice(0, at);
+}
+
+export fn digestFile(path: string): string {
+  return sha(fs.readFile(path));
+}
+
+// Every `.tdm` file under `dir`, relative to it, in path order. `skip` names a
+// subdirectory to leave out -- a package's own build output is never an input.
+export fn tdmFiles(dir: string, skip: string): string[] {
+  const out: string[] = [];
+  walkTdm(dir, "", skip, out);
+  out.sort();
+  return out;
+}
+
+fn walkTdm(root: string, rel: string, skip: string, out: string[]): void {
+  const here = rel.length === 0 ? root : root + "/" + rel;
+  const listing = fs.readdir(here, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name[0] === ".") { continue; }
+    const childRel = rel.length === 0 ? name : rel + "/" + name;
+    const kind = listing.types[i];
+    if (kind === "dir") {
+      if (name === skip) { continue; }
+      walkTdm(root, childRel, skip, out);
+      continue;
+    }
+    if (kind === "file") {
+      if (endsWith(name, ".tdm")) { out.push(childRel); }
+      continue;
+    }
+    const st = fs.stat(here + "/" + name);
+    if (st.isDirectory) {
+      if (name === skip) { continue; }
+      walkTdm(root, childRel, skip, out);
+    } else if (endsWith(name, ".tdm")) {
+      out.push(childRel);
+    }
+  }
+}
+
+export fn endsWith(s: string, suffix: string): boolean {
+  if (suffix.length > s.length) { return false; }
+  return s.slice(s.length - suffix.length) === suffix;
+}
+
+export fn startsWith(s: string, prefix: string): boolean {
+  if (prefix.length > s.length) { return false; }
+  return s.slice(0, prefix.length) === prefix;
+}
+
+export fn contains(s: string, needle: string): boolean {
+  return s.indexOf(needle) >= 0;
+}
+
+// Two decimals, the way a build system reports a duration.
+export fn secs(ms: number): string {
+  const cents = Math.round(ms / 10);
+  const whole = Math.floor(cents / 100);
+  const frac = cents - whole * 100;
+  let f = String(frac);
+  if (f.length < 2) { f = "0" + f; }
+  return String(whole) + "." + f;
+}
+
+export fn pad2(n: number): string {
+  let s = String(n);
+  if (s.length < 2) { s = "0" + s; }
+  return s;
+}
+
+// A child run to completion with its output captured, for the short probes a
+// command makes about its environment (`tandem --version`).
+export fn capture(cmd: string, args: string[], cwd: string): Out {
+  const r = os.spawnSync(cmd, args, { cwd: cwd });
+  const out: Out = {
+    code: r.status === null ? 1 : r.status,
+    out: r.stdout === null ? "" : r.stdout,
+    err: r.stderr === null ? "" : r.stderr,
+    started: r.error === null || r.error === undefined,
+  };
+  return out;
+}
+
+// A child that inherits this terminal, for the program the user asked to run.
+// `os.spawnAttached` is declared as returning a number and answers with the
+// result object, so the status is read off it as a dynamic value.
+export fn attached(cmd: string, args: string[], cwd: string): number {
+  const r: any = os.spawnAttached(cmd, args, { cwd: cwd });
+  const status: any = r.status;
+  if (status === null || status === undefined) { return 1; }
+  return Number(status);
+}
+
+export fn stdout(text: string): void {
+  process.stdout.write(text);
+}
+
+export fn stderr(text: string): void {
+  process.stderr.write(text);
+}
+
+export fn line(text: string): void {
+  process.stdout.write(text + "\n");
+}
+
+export fn eline(text: string): void {
+  process.stderr.write(text + "\n");
+}
+
+export fn sortedStrings(items: string[]): string[] {
+  const copy = items.slice();
+  copy.sort();
+  return copy;
+}
+
+export fn dedupe(items: string[]): string[] {
+  const seen: string[] = [];
+  for (const item of items) {
+    let found = false;
+    for (const s of seen) {
+      if (s === item) { found = true; break; }
+    }
+    if (!found) { seen.push(item); }
+  }
+  return seen;
+}
+
+// A string-to-string table, insertion order kept. The compiler does not accept
+// a generic `Map<K, V>` in a return type, and every lookup loki makes is a
+// string in and a string out.
+export class Table {
+  ks: string[] = [];
+  vs: string[] = [];
+
+  set(k: string, v: string): void {
+    for (let i = 0; i < this.ks.length; i++) {
+      if (this.ks[i] === k) { this.vs[i] = v; return; }
+    }
+    this.ks.push(k);
+    this.vs.push(v);
+  }
+
+  get(k: string): string {
+    for (let i = 0; i < this.ks.length; i++) {
+      if (this.ks[i] === k) { return this.vs[i]; }
+    }
+    return "";
+  }
+
+  has(k: string): boolean {
+    for (let i = 0; i < this.ks.length; i++) {
+      if (this.ks[i] === k) { return true; }
+    }
+    return false;
+  }
+
+  del(k: string): void {
+    for (let i = 0; i < this.ks.length; i++) {
+      if (this.ks[i] !== k) { continue; }
+      this.ks.splice(i, 1);
+      this.vs.splice(i, 1);
+      return;
+    }
+  }
+
+  size(): number { return this.ks.length; }
+
+  keyAt(i: number): string { return this.ks[i]; }
+}

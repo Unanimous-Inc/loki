@@ -1,0 +1,170 @@
+// `loki` -- the build half of Tandem's package manager.
+//
+// Composes the graph, decides what is stale, runs it, and reports. One command
+// per verb; options are the same everywhere.
+
+import * as cmd from "./commands.tdm";
+import * as mf from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import * as u from "./util.tdm";
+
+const VERSION = "0.1.0";
+
+fn usage(): void {
+  u.line("loki " + VERSION + " -- the build half of Tandem's package manager");
+  u.line("");
+  u.line("Usage: loki <command> [options]");
+  u.line("");
+  u.line("Build");
+  u.line("  build            build every target of this package (or --target)");
+  u.line("  run              build a binary target and run it");
+  u.line("  test             build and run every test target");
+  u.line("  bench            build and run every benchmark target");
+  u.line("  check            typecheck every source without linking");
+  u.line("  clean            remove this package's build directory");
+  u.line("  script [name]    run a named script from package.tdm (no name lists them)");
+  u.line("");
+  u.line("Dependencies");
+  u.line("  install          write loki.lock from package.tdm");
+  u.line("  add <path>       add a path dependency and rewrite loki.lock");
+  u.line("  remove <name>    drop a dependency and rewrite loki.lock");
+  u.line("  update           refresh loki.lock");
+  u.line("  list             print the graph in loki.lock");
+  u.line("  verify           recompute every locked tree digest; no network");
+  u.line("");
+  u.line("Options");
+  u.line("  --profile <name>  dev (default) or release, or any profile package.tdm names");
+  u.line("  --target <name>   build one target");
+  u.line("  -j, --jobs <n>    units to build at once (default: one per core)");
+  u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
+  u.line("  --force           rebuild every unit even when its fingerprint matches");
+  u.line("  -v, --verbose     print a unit's output when it succeeds too");
+  u.line("  -h, --help        this message");
+  u.line("  -V, --version     version");
+}
+
+fn defaults(): cmd.Options {
+  let cores = 1;
+  try { cores = os.cpus().length; } catch (e) { cores = 1; }
+  if (cores < 1) { cores = 1; }
+  return {
+    dir: process.cwd(),
+    profile: "dev",
+    profileGiven: false,
+    jobs: cores,
+    target: "",
+    locked: false,
+    force: false,
+    verbose: false,
+    compiler: "tandem",
+    rest: [],
+    words: [],
+  };
+}
+
+fn usageError(msg: string): void {
+  throw new Error(msg + " (see `loki --help`)");
+}
+
+fn number(tag: string, text: string): number {
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1) {
+    usageError(tag + " wants a whole number of at least 1, got '" + text + "'");
+  }
+  return n;
+}
+
+async fn main(): number {
+  const opts = defaults();
+  const env = os.getenv("TANDEM");
+  if (env !== undefined && env.length > 0) { opts.compiler = env; }
+
+  const words = argv;
+  let command = "";
+  let i = 0;
+  while (i < words.length) {
+    const word = words[i];
+    i = i + 1;
+    if (word === "--") {
+      while (i < words.length) { opts.rest.push(words[i]); i = i + 1; }
+      break;
+    }
+    if (word === "-h" || word === "--help") { usage(); return 0; }
+    if (word === "-V" || word === "--version") {
+      u.line("loki " + VERSION + " (tandem " + process.versions.tandem + ")");
+      return 0;
+    }
+    if (word === "-v" || word === "--verbose") { opts.verbose = true; continue; }
+    if (word === "--locked") { opts.locked = true; continue; }
+    if (word === "--force") { opts.force = true; continue; }
+    if (word === "-j" || word === "--jobs") {
+      if (i >= words.length) { usageError(word + " needs a number"); }
+      opts.jobs = number(word, words[i]);
+      i = i + 1;
+      continue;
+    }
+    if (u.startsWith(word, "-j") && word.length > 2) { opts.jobs = number("-j", word.slice(2)); continue; }
+    if (word === "--profile" || word === "--target" || word === "--dir") {
+      if (i >= words.length) { usageError(word + " needs a value"); }
+      const value = words[i];
+      i = i + 1;
+      if (word === "--profile") { opts.profile = value; opts.profileGiven = true; }
+      else if (word === "--target") { opts.target = value; }
+      else { opts.dir = u.clean(value); }
+      continue;
+    }
+    if (u.startsWith(word, "--profile=")) { opts.profile = word.slice(10); opts.profileGiven = true; continue; }
+    if (u.startsWith(word, "--target=")) { opts.target = word.slice(9); continue; }
+    if (u.startsWith(word, "--jobs=")) { opts.jobs = number("--jobs", word.slice(7)); continue; }
+    if (word[0] === "-") { usageError("unknown option '" + word + "'"); }
+    if (command.length === 0) { command = word; continue; }
+    opts.words.push(word);
+  }
+
+  if (command.length === 0) { usage(); return 0; }
+
+  if (command === "clean") {
+    const root = mf.load(opts.dir);
+    return cmd.clean({ root: root, locked: lock.empty(root.catalog), opts: opts });
+  }
+  if (command === "help") { usage(); return 0; }
+
+  const ctx = cmd.ctxFor(opts);
+  if (command === "build") { return await cmd.build(ctx); }
+  if (command === "check") { return await cmd.check(ctx); }
+  if (command === "run") { return await cmd.run(ctx); }
+  if (command === "test") { return await cmd.tests(ctx); }
+  if (command === "bench") { return await cmd.bench(ctx); }
+  if (command === "list") { return cmd.list(ctx); }
+  if (command === "verify") { return cmd.verify(ctx); }
+  if (command === "install") { return cmd.install(ctx); }
+  if (command === "update") { return cmd.update(ctx); }
+  if (command === "add") {
+    if (opts.words.length === 0) { usageError("loki add needs a path"); }
+    return cmd.add(ctx, opts.words[0]);
+  }
+  if (command === "remove") {
+    if (opts.words.length === 0) { usageError("loki remove needs a name"); }
+    return cmd.remove(ctx, opts.words[0]);
+  }
+  if (command === "script") {
+    return cmd.script(ctx, opts.words.length === 0 ? "" : opts.words[0]);
+  }
+  usageError("unknown command '" + command + "'");
+  return 1;
+}
+
+fn messageOf(e: any): string {
+  const text = String(e);
+  if (u.startsWith(text, "Error: ")) { return text.slice(7); }
+  return text;
+}
+
+let status = 1;
+try {
+  status = await main();
+} catch (e) {
+  u.eline("loki: " + messageOf(e));
+  status = 1;
+}
+process.exit(status);

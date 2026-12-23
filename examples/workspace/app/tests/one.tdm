@@ -1,0 +1,5 @@
+import { inchesToMm } from "../../geometry/src/lib.tdm";
+
+assert(inchesToMm(1) === 25.4);
+assert(inchesToMm(2) === 50.8);
+println("one: inches convert");

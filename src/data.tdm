@@ -1,0 +1,373 @@
+// The plain-data reader behind `package.tdm` and `loki.lock`.
+//
+// One reader serves both files, so a manifest and a lockfile can never disagree
+// about syntax. The dialect is the one `tandem pkg` already reads -- `key =
+// value`, with strings, numbers, booleans, arrays and nested `{ }` objects, `#`
+// comments -- plus the named blocks the lockfile uses:
+//
+//   package "utf8" { version = "1.2.0" }
+//   path "geometry" { path = "../geometry" }
+//
+// A named block is an object with its block name in `name`, stored as one more
+// element of the array under its key. Values carry their span so a command that
+// edits one entry (`loki add`) can rewrite exactly that span and leave every
+// other byte, comment included, alone.
+
+export interface V {
+  kind: string;    // "str" | "num" | "bool" | "obj" | "arr" | "none"
+  str: string;
+  num: number;
+  bool: boolean;
+  items: V[];      // array elements, or an object's values
+  keys: string[];  // an object's keys, parallel to items
+  start: number;   // offset of the value's first byte in the source
+  end: number;     // offset one past its last byte
+}
+
+export interface Entry {
+  key: string;
+  value: V;
+}
+
+export interface Doc {
+  root: V;
+  entries: Entry[];
+}
+
+export fn entry(key: string, value: V): Entry {
+  return { key: key, value: value };
+}
+
+export fn none(): V {
+  return { kind: "none", str: "", num: 0, bool: false, items: [], keys: [], start: 0, end: 0 };
+}
+
+export fn strV(s: string): V {
+  return { kind: "str", str: s, num: 0, bool: false, items: [], keys: [], start: 0, end: 0 };
+}
+
+export fn numV(n: number): V {
+  return { kind: "num", str: "", num: n, bool: false, items: [], keys: [], start: 0, end: 0 };
+}
+
+export fn boolV(b: boolean): V {
+  return { kind: "bool", str: "", num: 0, bool: b, items: [], keys: [], start: 0, end: 0 };
+}
+
+export fn arrV(items: V[]): V {
+  return { kind: "arr", str: "", num: 0, bool: false, items: items, keys: [], start: 0, end: 0 };
+}
+
+export fn objV(): V {
+  return { kind: "obj", str: "", num: 0, bool: false, items: [], keys: [], start: 0, end: 0 };
+}
+
+export fn field(v: V, key: string): V {
+  if (v.kind !== "obj") { return none(); }
+  for (let i = 0; i < v.keys.length; i++) {
+    if (v.keys[i] === key) { return v.items[i]; }
+  }
+  return none();
+}
+
+export fn has(v: V, key: string): boolean {
+  if (v.kind !== "obj") { return false; }
+  for (let i = 0; i < v.keys.length; i++) {
+    if (v.keys[i] === key) { return true; }
+  }
+  return false;
+}
+
+fn put(v: V, key: string, value: V): void {
+  v.keys.push(key);
+  v.items.push(value);
+}
+
+export fn set(v: V, key: string, value: V): void {
+  for (let i = 0; i < v.keys.length; i++) {
+    if (v.keys[i] === key) { v.items[i] = value; return; }
+  }
+  put(v, key, value);
+}
+
+// `strOf` reads a string or a number as text; anything else answers the
+// fallback, so a caller never has to ask the node's kind first.
+export fn strOf(v: V, fallback: string): string {
+  if (v.kind === "str") { return v.str; }
+  if (v.kind === "num") { return String(v.num); }
+  if (v.kind === "bool") { if (v.bool) { return "true"; } return "false"; }
+  return fallback;
+}
+
+export fn strList(v: V): string[] {
+  const out: string[] = [];
+  if (v.kind !== "arr") { return out; }
+  for (const item of v.items) { out.push(strOf(item, "")); }
+  return out;
+}
+
+// A short rendering for error messages: the value as the file would spell it.
+export fn show(v: V): string {
+  if (v.kind === "str") { return "\"" + escape(v.str) + "\""; }
+  if (v.kind === "num") { return String(v.num); }
+  if (v.kind === "bool") { if (v.bool) { return "true"; } return "false"; }
+  if (v.kind === "arr") {
+    let out = "[";
+    for (let i = 0; i < v.items.length; i++) {
+      if (i > 0) { out = out + ", "; }
+      out = out + show(v.items[i]);
+    }
+    return out + "]";
+  }
+  if (v.kind === "obj") {
+    let out = "{ ";
+    for (let i = 0; i < v.keys.length; i++) {
+      if (i > 0) { out = out + ", "; }
+      out = out + v.keys[i] + " = " + show(v.items[i]);
+    }
+    return out + " }";
+  }
+  return "null";
+}
+
+fn escape(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\"") { out = out + "\\\""; }
+    else if (c === "\\") { out = out + "\\\\"; }
+    else if (c === "\n") { out = out + "\\n"; }
+    else if (c === "\t") { out = out + "\\t"; }
+    else { out = out + c; }
+  }
+  return out;
+}
+
+export class Reader {
+  text: string = "";
+  i: number = 0;
+  line: number = 1;
+  col: number = 1;
+  file: string = "";
+
+  init(text: string, file: string): void {
+    this.text = text;
+    this.file = file;
+  }
+
+  atEnd(): boolean { return this.i >= this.text.length; }
+
+  peek(): string {
+    if (this.i >= this.text.length) { return ""; }
+    return this.text[this.i];
+  }
+
+  next(): string {
+    const c = this.text[this.i];
+    this.i = this.i + 1;
+    if (c === "\n") { this.line = this.line + 1; this.col = 1; }
+    else { this.col = this.col + 1; }
+    return c;
+  }
+
+  where(): string { return this.file + ":" + this.line + ":" + this.col; }
+
+  fail(msg: string): void {
+    throw new Error(this.where() + ": " + msg);
+  }
+
+  // Spaces, tabs, newlines and comments; commas are separators and are taken
+  // by the collection parsers, so a trailing comma is allowed and a missing one
+  // is too.
+  space(): void {
+    for (;;) {
+      const c = this.peek();
+      if (c === " " || c === "\t" || c === "\r" || c === "\n") { this.next(); continue; }
+      if (c === "#") {
+        while (!this.atEnd() && this.peek() !== "\n") { this.next(); }
+        continue;
+      }
+      return;
+    }
+  }
+
+  sep(): void {
+    this.space();
+    if (this.peek() === ",") { this.next(); }
+  }
+
+  isKeyByte(c: string): boolean {
+    if (c === "") { return false; }
+    const code = c.charCodeAt(0);
+    if (code >= 97 && code <= 122) { return true; }   // a-z
+    if (code >= 65 && code <= 90) { return true; }    // A-Z
+    if (code >= 48 && code <= 57) { return true; }    // 0-9
+    return c === "_" || c === "-" || c === "." || c === "/" || c === "@" || c === ":";
+  }
+
+  key(): string {
+    let out = "";
+    while (this.isKeyByte(this.peek())) { out = out + this.next(); }
+    if (out.length === 0) { this.fail("expected a key, found '" + this.peek() + "'"); }
+    return out;
+  }
+
+  string(): string {
+    if (this.peek() !== "\"") { this.fail("expected a quoted string"); }
+    this.next();
+    let out = "";
+    for (;;) {
+      if (this.atEnd()) { this.fail("unterminated string"); }
+      const c = this.next();
+      if (c === "\"") { return out; }
+      if (c !== "\\") { out = out + c; continue; }
+      const e = this.next();
+      if (e === "n") { out = out + "\n"; }
+      else if (e === "t") { out = out + "\t"; }
+      else if (e === "r") { out = out + "\r"; }
+      else if (e === "\\") { out = out + "\\"; }
+      else if (e === "\"") { out = out + "\""; }
+      else { out = out + e; }
+    }
+    return out;
+  }
+
+  number(): V {
+    const start = this.i;
+    let text = "";
+    if (this.peek() === "-" || this.peek() === "+") { text = text + this.next(); }
+    let digits = 0;
+    let dot = false;
+    for (;;) {
+      const c = this.peek();
+      const code = c === "" ? 0 : c.charCodeAt(0);
+      if (code >= 48 && code <= 57) { digits = digits + 1; text = text + this.next(); continue; }
+      if (c === "." && !dot) { dot = true; text = text + this.next(); continue; }
+      break;
+    }
+    if (digits === 0) { this.i = start; this.fail("expected a number"); }
+    const v: V = numV(Number(text));
+    v.start = start;
+    v.end = this.i;
+    return v;
+  }
+
+  value(): V {
+    this.space();
+    const start = this.i;
+    const c = this.peek();
+    if (c === "\"") {
+      const s = this.string();
+      const v = strV(s);
+      v.start = start;
+      v.end = this.i;
+      return v;
+    }
+    if (c === "[" ) { return this.array(); }
+    if (c === "{") { return this.object(); }
+    if (c === "-" || c === "+" || (c !== "" && c.charCodeAt(0) >= 48 && c.charCodeAt(0) <= 57)) {
+      return this.number();
+    }
+    if (this.isKeyByte(c)) {
+      const word = this.key();
+      if (word === "true") { const v = boolV(true); v.start = start; v.end = this.i; return v; }
+      if (word === "false") { const v = boolV(false); v.start = start; v.end = this.i; return v; }
+      if (word === "null") { const v = none(); v.start = start; v.end = this.i; return v; }
+      this.fail("expected a value, found '" + word + "'");
+    }
+    this.fail("expected a value, found '" + c + "'");
+    return none();
+  }
+
+  array(): V {
+    const v: V = arrV([]);
+    v.start = this.i;
+    this.next();
+    for (;;) {
+      this.space();
+      if (this.atEnd()) { this.fail("unterminated array"); }
+      if (this.peek() === "]") { this.next(); break; }
+      v.items.push(this.value());
+      this.sep();
+    }
+    v.end = this.i;
+    return v;
+  }
+
+  object(): V {
+    const v: V = objV();
+    v.start = this.i;
+    this.next();
+    fieldsOf(this, v);
+    v.end = this.i;
+    return v;
+  }
+
+  // A whole file: `key = value` entries and `key "name" { ... }` blocks.
+  doc(): Doc {
+    const root: V = objV();
+    const entries: Entry[] = [];
+    for (;;) {
+      this.space();
+      if (this.atEnd()) { break; }
+      if (this.peek() === "}") { this.fail("unexpected '}'"); }
+      const k = this.key();
+      this.space();
+      if (this.peek() === "=") {
+        this.next();
+        const v = this.value();
+        put(root, k, v);
+        entries.push(entry(k, v));
+        this.sep();
+        continue;
+      }
+      if (this.peek() === "\"") {
+        const name = this.string();
+        this.space();
+        if (this.peek() !== "{") { this.fail("expected '{' after block name '" + name + "'"); }
+        const v: V = this.object();
+        set(v, "name", strV(name));
+        const list = field(root, k);
+        let target: V = list;
+        if (list.kind !== "arr") {
+          target = arrV([]);
+          put(root, k, target);
+          entries.push(entry(k, target));
+        }
+        target.items.push(v);
+        this.sep();
+        continue;
+      }
+      this.fail("expected '=' or a block after key '" + k + "'");
+    }
+    return { root: root, entries: entries };
+  }
+}
+
+// Entries until the closing brace, so both an anonymous object and a named
+// block body read through one function. A free function, not a method: a class
+// method whose parameter is an interface type is not typed in this compiler,
+// and an untyped `v` cannot reach `put`.
+fn fieldsOf(r: Reader, v: V): void {
+  for (;;) {
+    r.space();
+    if (r.atEnd()) { r.fail("unterminated object"); }
+    if (r.peek() === "}") { r.next(); return; }
+    const k = r.key();
+    r.space();
+    if (r.peek() !== "=") { r.fail("expected '=' after key '" + k + "'"); }
+    r.next();
+    put(v, k, r.value());
+    r.sep();
+  }
+}
+
+export fn parse(text: string, file: string): Doc {
+  const r = new Reader();
+  r.init(text, file);
+  return r.doc();
+}
+
+export fn parseFile(path: string): Doc {
+  return parse(fs.readFile(path), path);
+}

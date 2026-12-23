@@ -1,0 +1,111 @@
+// Unit cases for the parts of loki that are pure: the plain-data reader, the
+// lockfile's bytes, version floors and paths. `tandem run tests/data.tdm`.
+
+import { parse, field, has, strOf, strList, show } from "../src/data.tdm";
+import * as mf from "../src/manifest.tdm";
+import * as lock from "../src/lock.tdm";
+import * as u from "../src/util.tdm";
+
+fn parseErr(text: string): string {
+  try {
+    parse(text, "t.tdm");
+  } catch (e) {
+    return String(e);
+  }
+  return "";
+}
+
+fn contains(hay: string, needle: string): boolean {
+  return hay.indexOf(needle) >= 0;
+}
+
+// --- the reader -----------------------------------------------------------
+
+const manifest = parse(
+  "# a manifest\n"
+  + "name   = \"app\"\n"
+  + "entry  = \"src/main.tdm\"\n"
+  + "deps   = [\"../geometry\", \"../units\"]\n"
+  + "targets = [\n"
+  + "  { name = \"bin\", kind = \"binary\", sources = [\"src/main.tdm\"], roots = [\"src\"] },\n"
+  + "]\n", "package.tdm");
+
+assert(strOf(field(manifest.root, "name"), "") === "app");
+assert(strOf(field(manifest.root, "entry"), "") === "src/main.tdm");
+assert(strList(field(manifest.root, "deps")).length === 2);
+assert(strList(field(manifest.root, "deps"))[1] === "../units");
+
+const target = field(manifest.root, "targets").items[0];
+assert(strOf(field(target, "kind"), "") === "binary");
+assert(strList(field(target, "roots"))[0] === "src");
+
+// a trailing comma and a missing comma are both separators
+const loose = parse("a = [1, 2,]\nb = { x = 1 y = 2 }", "t.tdm");
+assert(field(loose.root, "a").items.length === 2);
+assert(field(field(loose.root, "b"), "y").kind === "num");
+
+// strings keep their escapes
+const strings = parse("s = \"a\\\"b\\nc\"", "t.tdm");
+assert(strOf(field(strings.root, "s"), "") === "a\"b\nc");
+
+// #044 the named block of a lockfile reads as an object with its name
+const blocks = parse("package \"utf8\" {\n  version = \"1.2.0\"\n}\npath \"geometry\" { path = \"../geometry\" }\n", "loki.lock");
+assert(field(blocks.root, "package").items.length === 1);
+assert(strOf(field(field(blocks.root, "package").items[0], "name"), "") === "utf8");
+assert(strOf(field(field(blocks.root, "package").items[0], "version"), "") === "1.2.0");
+assert(strOf(field(field(blocks.root, "path").items[0], "path"), "") === "../geometry");
+
+// the span of a value is where the file has it
+const span = parse("name = \"app\"", "t.tdm");
+assert(span.root.items[0].start === 7);
+assert(span.root.items[0].end === 12);
+
+// a broken file names the line it broke on
+const broken = parseErr("name = \"app\"\nsources [1]\n");
+assert(contains(broken, "t.tdm:2:"), broken);
+assert(contains(broken, "expected '='"), broken);
+
+// --- the lockfile ---------------------------------------------------------
+
+const lk = lock.empty("https://example.invalid/index.tdm");
+lk.packages.push(lock.locked("zlib", "1.0.0", "https://x/z.tgz", "aa", "bb", []));
+lk.packages.push(lock.locked("ansi", "1.2.0", "https://x/a.tgz", "cc", "dd",
+  [mf.req("zlib", "1.0.0")]));
+lk.paths.push(lock.pathDep("units", "../units", "/tmp/units"));
+lk.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
+
+const text = lock.render(lk);
+assert(lock.render(lk) === text, "rendering twice gives the same bytes");
+assert(text.indexOf("package \"ansi\"") < text.indexOf("package \"zlib\""), "packages sort by name");
+assert(text.indexOf("path \"geometry\"") < text.indexOf("path \"units\""), "paths sort by name");
+assert(contains(text, "  version = \"1.2.0\"\n  url     = \"https://x/a.tgz\"\n  sha256  = \"cc\"\n"), text);
+assert(contains(text, "require = [{ name = \"zlib\", version = \"1.0.0\" }]"), text);
+
+// a lock read back is the same lock
+const reread = parse(text, "loki.lock");
+assert(field(reread.root, "package").items.length === 2);
+assert(lock.render(lock.empty(""))[0] === "l");
+
+// --- versions -------------------------------------------------------------
+
+assert(mf.compareVersions("1.2.0", "1.2.0") === 0);
+assert(mf.compareVersions("1.3.0", "1.2.9") > 0);
+assert(mf.compareVersions("2.0.0", "1.9.9") > 0);
+assert(lock.satisfies("1.2.0", "1.4.0"));
+assert(!lock.satisfies("1.2.0", "1.1.0"));
+assert(!lock.satisfies("1.2.0", "2.0.0"));
+
+// --- paths ----------------------------------------------------------------
+
+assert(u.join("a", "b/c") === "a/b/c");
+assert(u.join("a/", "b") === "a/b");
+assert(u.join("a", "../b") === "b");
+assert(u.abs("../geometry", "/work/app") === "/work/geometry");
+assert(u.abs("/abs/x", "/work/app") === "/abs/x");
+assert(u.dir("src/main.tdm") === "src");
+assert(u.base("src/main.tdm") === "main.tdm");
+assert(u.clean("./a/./b/../c") === "a/c");
+assert(u.secs(26) === "0.03");
+assert(u.secs(1157) === "1.16");
+
+println("data: " + String(40) + " assertions ok");

@@ -1,0 +1,6 @@
+// A shared module: both the binary and the tests compile it, so a change here
+// reaches exactly those two units.
+export fn describe(name: string, millimetres: number): string {
+  return name + " = " + String(millimetres) + " mm";
+}
+// tweak

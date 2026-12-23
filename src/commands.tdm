@@ -1,0 +1,428 @@
+// The commands. Each one answers with the process exit status, so `main` only
+// has to pass it on.
+
+import { Manifest, Target } from "./manifest.tdm";
+import { Lock } from "./lock.tdm";
+import { Graph, Unit } from "./graph.tdm";
+import { Outcome, UnitResult, BuildCtx } from "./build.tdm";
+import * as mf from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import * as g from "./graph.tdm";
+import * as b from "./build.tdm";
+import * as u from "./util.tdm";
+import { V, field, strOf, strList } from "./data.tdm";
+
+export interface Options {
+  dir: string;
+  profile: string;
+  profileGiven: boolean;
+  jobs: number;
+  target: string;
+  locked: boolean;
+  force: boolean;
+  verbose: boolean;
+  compiler: string;
+  rest: string[];   // arguments after `--`
+  words: string[];  // positional arguments
+}
+
+export interface Ctx {
+  root: Manifest;
+  locked: Lock;
+  opts: Options;
+}
+
+export fn ctxFor(opts: Options): Ctx {
+  const root = mf.load(opts.dir);
+  if (root.compiler.length > 0 && mf.compareVersions(process.versions.tandem, root.compiler) < 0) {
+    throw new Error("package.tdm wants tandem >= " + root.compiler + ", this is " + process.versions.tandem);
+  }
+  if (!mf.hasProfile(root, opts.profile)) {
+    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+  }
+  if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
+  if (!lock.exists(opts.dir)) {
+    if (opts.locked) {
+      throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
+    }
+    const fresh = lock.resolve(root, lock.empty(root.catalog));
+    lock.write(opts.dir, fresh);
+    return { root: root, locked: fresh, opts: opts };
+  }
+  const current = lock.read(opts.dir);
+  const problem = lock.check(root, current);
+  if (problem.length > 0) {
+    if (opts.locked) {
+      throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
+    }
+    const fresh = lock.resolve(root, current);
+    lock.write(opts.dir, fresh);
+    return { root: root, locked: fresh, opts: opts };
+  }
+  return { root: root, locked: current, opts: opts };
+}
+
+fn buildCtx(ctx: Ctx): BuildCtx {
+  return {
+    root: ctx.root,
+    locked: ctx.locked,
+    profile: ctx.opts.profile,
+    jobs: ctx.opts.jobs,
+    verbose: ctx.opts.verbose,
+    force: ctx.opts.force,
+    compiler: ctx.opts.compiler,
+  };
+}
+
+// Every unit a command needs, minus the ones the state file says are current.
+export interface Work {
+  plan: Graph;
+  stale: Unit[];
+  cached: number;
+}
+
+fn workFor(ctx: Ctx, check: boolean): Work {
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, check));
+  const state = b.loadState(plan.buildDir);
+  const stale = b.stale(plan, state, ctx.opts.force);
+  return { plan: plan, stale: stale, cached: plan.units.length - stale.length };
+}
+
+fn summary(profile: string, ms: number, total: number, rebuilt: number, cached: number): string {
+  const when = u.secs(ms) + "s";
+  if (rebuilt === 0) {
+    return "    Finished " + profile + " in " + when + " (nothing to do, " + String(total) + " units up to date)";
+  }
+  return "    Finished " + profile + " in " + when + " (" + String(total) + " units: "
+    + String(rebuilt) + " rebuilt, " + String(cached) + " cached)";
+}
+
+fn reportFailures(outcome: Outcome): void {
+  for (const r of outcome.results) {
+    if (r.status !== "failed") { continue; }
+    u.eline("error: " + r.key);
+    let text = r.out + r.err;
+    if (text.length === 0) { text = "the compiler exited " + String(r.code) + " with no diagnostics\n"; }
+    if (!u.endsWith(text, "\n")) { text = text + "\n"; }
+    u.stderr(text);
+  }
+}
+
+fn saved(ctx: Ctx, plan: Graph): void {
+  b.saveState(plan.buildDir, plan.units);
+}
+
+export async fn build(ctx: Ctx): number {
+  const t0 = Date.now();
+  const work = workFor(ctx, false);
+  if (work.stale.length === 0) {
+    u.eline(summary(ctx.opts.profile, Date.now() - t0, work.plan.units.length, 0, work.cached));
+    saved(ctx, work.plan);
+    return 0;
+  }
+  const outcome = await b.execute(buildCtx(ctx), work.stale, ctx.opts.jobs);
+  saved(ctx, work.plan);
+  if (outcome.failed > 0) {
+    reportFailures(outcome);
+    u.eline("error: " + String(outcome.failed) + " unit(s) failed, " + String(outcome.skipped)
+      + " skipped, " + String(outcome.rebuilt) + " built");
+    return 1;
+  }
+  u.eline(summary(ctx.opts.profile, Date.now() - t0, work.plan.units.length, outcome.rebuilt, work.cached));
+  return 0;
+}
+
+export async fn check(ctx: Ctx): number {
+  const t0 = Date.now();
+  const work = workFor(ctx, true);
+  if (work.stale.length === 0) {
+    u.eline(summary(ctx.opts.profile, Date.now() - t0, work.plan.units.length, 0, work.cached));
+    saved(ctx, work.plan);
+    return 0;
+  }
+  const outcome = await b.execute(buildCtx(ctx), work.stale, ctx.opts.jobs);
+  saved(ctx, work.plan);
+  if (outcome.failed > 0) {
+    reportFailures(outcome);
+    u.eline("error: " + String(outcome.failed) + " unit(s) failed, " + String(outcome.skipped) + " skipped");
+    return 1;
+  }
+  u.eline(summary(ctx.opts.profile, Date.now() - t0, work.plan.units.length, outcome.rebuilt, work.cached));
+  return 0;
+}
+
+fn binaryTarget(ctx: Ctx): string {
+  if (ctx.opts.target.length > 0) { return ctx.opts.target; }
+  return mf.defaultBinary(ctx.root).name;
+}
+
+export async fn run(ctx: Ctx): number {
+  const target = binaryTarget(ctx);
+  const t = mf.findTarget(ctx.root, target);
+  if (t.kind !== "binary") {
+    throw new Error("target '" + target + "' is a " + t.kind + ", and only a binary can be run");
+  }
+  const code = await buildTarget(ctx, target);
+  if (code !== 0) { return code; }
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
+  const units = g.unitsOf(plan, target);
+  if (units.length === 0) { throw new Error("target '" + target + "' has no units"); }
+  const program = units[0].artifact;
+  if (!fs.exists(program)) {
+    throw new Error("the build reported success but " + program + " is missing");
+  }
+  return u.attached(program, ctx.opts.rest, ctx.root.dir);
+}
+
+async fn buildTarget(ctx: Ctx, target: string): number {
+  const t0 = Date.now();
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
+  const state = b.loadState(plan.buildDir);
+  const stale = b.stale(plan, state, ctx.opts.force);
+  if (stale.length === 0) {
+    u.eline(summary(ctx.opts.profile, Date.now() - t0, plan.units.length, 0, plan.units.length));
+    return 0;
+  }
+  const outcome = await b.execute(buildCtx(ctx), stale, ctx.opts.jobs);
+  b.saveState(plan.buildDir, plan.units);
+  if (outcome.failed > 0) {
+    reportFailures(outcome);
+    u.eline("error: " + String(outcome.failed) + " unit(s) failed, " + String(outcome.skipped) + " skipped");
+    return 1;
+  }
+  u.eline(summary(ctx.opts.profile, Date.now() - t0, plan.units.length, outcome.rebuilt, plan.units.length - stale.length));
+  return 0;
+}
+
+// Builds every target of a kind, then runs each unit's binary in graph order.
+async fn runKind(ctx: Ctx, kind: string, label: string): number {
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false));
+  const targets = g.targetsOfKind(plan, kind);
+  if (targets.length === 0) {
+    throw new Error(ctx.root.name + " has no " + kind + " target");
+  }
+  const code = await build(ctx);
+  if (code !== 0) { return code; }
+
+  let passed = 0;
+  let failed = 0;
+  const failures: string[] = [];
+  for (const target of targets) {
+    for (const unit of g.unitsOf(plan, target)) {
+      if (unit.kind !== kind) { continue; }
+      if (!fs.exists(unit.artifact)) {
+        u.eline("error: " + unit.label + ": no binary at " + unit.artifact);
+        failed = failed + 1;
+        failures.push(unit.label);
+        continue;
+      }
+      u.eline("     Running " + unit.label);
+      const began = Date.now();
+      const status = u.attached(unit.artifact, ctx.opts.rest, unit.pkgDir);
+      const took = u.secs(Date.now() - began);
+      if (status === 0) {
+        passed = passed + 1;
+        u.eline(label + " " + unit.label + " ... ok (" + took + "s)");
+      } else {
+        failed = failed + 1;
+        failures.push(unit.label);
+        u.eline(label + " " + unit.label + " ... FAILED (" + took + "s, exit " + String(status) + ")");
+      }
+    }
+  }
+  if (failed > 0) {
+    u.eline(label + " result: FAILED. " + String(passed) + " passed; " + String(failed) + " failed");
+    for (const name of failures) { u.eline("    " + name); }
+    return 1;
+  }
+  u.eline(label + " result: ok. " + String(passed) + " passed; 0 failed");
+  return 0;
+}
+
+export async fn tests(ctx: Ctx): number {
+  const code = await runKind(ctx, "test", "test");
+  return code;
+}
+
+export async fn bench(ctx: Ctx): number {
+  const code = await runKind(ctx, "benchmark", "bench");
+  return code;
+}
+
+export fn clean(ctx: Ctx): number {
+  const base = u.join(ctx.root.dir, "build");
+  if (!fs.exists(base)) {
+    u.eline("loki: nothing to clean");
+    return 0;
+  }
+  if (ctx.opts.profile.length > 0 && ctx.opts.target.length === 0 && ctx.opts.words.length === 0) {
+    const one = u.join(base, ctx.opts.profile);
+    if (fs.exists(one)) { fs.rm(one, { recursive: true, force: true }); }
+    u.eline("     Removed build/" + ctx.opts.profile);
+    return 0;
+  }
+  fs.rm(base, { recursive: true, force: true });
+  u.eline("     Removed build");
+  return 0;
+}
+
+export fn list(ctx: Ctx): number {
+  const lines: string[] = [];
+  for (const p of ctx.locked.paths) {
+    lines.push(p.name + " " + "path " + p.path);
+  }
+  for (const p of ctx.locked.packages) {
+    lines.push(p.name + " " + p.version + " " + p.url);
+  }
+  lines.sort();
+  for (const line of lines) { u.line(line); }
+  return 0;
+}
+
+// `verify` is the one command whose whole job is not lying: a path dependency
+// is named as unverified rather than reported clean, and it makes no network
+// call of any kind.
+export fn verify(ctx: Ctx): number {
+  let bad = 0;
+  let checked = 0;
+  for (const p of ctx.locked.packages) {
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (!fs.exists(dir)) {
+      u.eline("loki: " + p.name + " " + p.version + " is locked but vendor/" + p.name + " is missing — not verified");
+      bad = bad + 1;
+      continue;
+    }
+    const digest = lock.treeDigest(dir);
+    if (digest !== p.tree) {
+      u.eline("loki: vendor/" + p.name + " does not match the lock: expected " + p.tree + ", got " + digest + " — nothing was written");
+      bad = bad + 1;
+      continue;
+    }
+    checked = checked + 1;
+    u.line("ok " + p.name + " " + p.version);
+  }
+  for (const p of ctx.locked.paths) {
+    u.eline("loki: " + p.path + " is a path dependency — not verified");
+  }
+  if (bad > 0) { return 1; }
+  if (checked === 0 && ctx.locked.paths.length === 0) {
+    u.eline("loki: the lock has nothing to verify");
+  }
+  return 0;
+}
+
+export fn install(ctx: Ctx): number {
+  const previous = lock.exists(ctx.opts.dir) ? lock.read(ctx.opts.dir) : lock.empty(ctx.root.catalog);
+  if (ctx.opts.locked) {
+    const problem = lock.check(ctx.root, previous);
+    if (problem.length > 0) {
+      throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
+    }
+    u.eline("     loki.lock is up to date with " + ctx.root.name);
+    return 0;
+  }
+  const fresh = lock.resolve(ctx.root, previous);
+  const written = lock.write(ctx.opts.dir, fresh);
+  if (written) {
+    u.eline("     Wrote loki.lock: " + String(fresh.paths.length) + " path dependency(ies), "
+      + String(fresh.packages.length) + " locked package(s)");
+  } else {
+    u.eline("     loki.lock is up to date with " + ctx.root.name);
+  }
+  return 0;
+}
+
+// The `deps` array as the manifest should spell it, rendered where the old
+// value stood so every other byte -- comments included -- survives.
+fn renderArray(items: string[]): string {
+  let out = "[";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) { out = out + ", "; }
+    out = out + "\"" + items[i] + "\"";
+  }
+  return out + "]";
+}
+
+fn withDeps(m: Manifest, deps: string[]): string {
+  for (const entry of m.doc.entries) {
+    if (entry.key !== "deps") { continue; }
+    const before = m.text.slice(0, entry.value.start);
+    const after = m.text.slice(entry.value.end);
+    return before + renderArray(deps) + after;
+  }
+  let text = m.text;
+  if (!u.endsWith(text, "\n")) { text = text + "\n"; }
+  return text + "deps = " + renderArray(deps) + "\n";
+}
+
+export fn add(ctx: Ctx, arg: string): number {
+  if (arg.length === 0) {
+    throw new Error("loki add needs a path dependency, for example `loki add ../geometry`");
+  }
+  if (arg.indexOf("/") < 0) {
+    throw new Error("loki add: '" + arg + "' is not a path; this build resolves path dependencies only");
+  }
+  const target = u.abs(arg, ctx.root.dir);
+  if (!mf.exists(target)) {
+    throw new Error("loki add: no package.tdm in " + target);
+  }
+  const dep = mf.load(target);
+  for (const name of ctx.root.deps) {
+    if (u.clean(u.abs(name, ctx.root.dir)) === u.clean(target)) {
+      throw new Error("loki add: " + dep.name + " is already a dependency");
+    }
+  }
+  const deps = ctx.root.deps.slice();
+  deps.push(arg);
+  deps.sort();
+  fs.writeFile(ctx.root.file, withDeps(ctx.root, deps));
+  const reread = mf.load(ctx.root.dir);
+  const fresh = lock.resolve(reread, ctx.locked);
+  lock.write(ctx.root.dir, fresh);
+  u.eline("     Added " + dep.name + " (" + arg + ")");
+  return 0;
+}
+
+export fn remove(ctx: Ctx, name: string): number {
+  if (name.length === 0) {
+    throw new Error("loki remove needs the name of a dependency");
+  }
+  const keep: string[] = [];
+  let found = false;
+  for (let i = 0; i < ctx.root.deps.length; i++) {
+    const dep = mf.load(ctx.root.depDirs[i]);
+    if (dep.name === name) { found = true; continue; }
+    keep.push(ctx.root.deps[i]);
+  }
+  if (!found) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
+  fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
+  const reread = mf.load(ctx.root.dir);
+  const fresh = lock.resolve(reread, ctx.locked);
+  lock.write(ctx.root.dir, fresh);
+  u.eline("     Removed " + name);
+  return 0;
+}
+
+export fn update(ctx: Ctx): number {
+  const fresh = lock.resolve(ctx.root, ctx.locked);
+  const written = lock.write(ctx.opts.dir, fresh);
+  if (written) {
+    u.eline("     Updated loki.lock: " + String(fresh.paths.length) + " path dependency(ies), "
+      + String(fresh.packages.length) + " locked package(s)");
+  } else {
+    u.eline("     loki.lock is already up to date");
+  }
+  return 0;
+}
+
+export fn script(ctx: Ctx, name: string): number {
+  if (ctx.root.scripts.length === 0) {
+    throw new Error(ctx.root.name + " defines no scripts");
+  }
+  if (name.length === 0) {
+    for (const s of ctx.root.scripts) { u.line(s.name + " = " + s.run); }
+    return 0;
+  }
+  const chosen = mf.scriptNamed(ctx.root, name);
+  return u.attached("sh", ["-c", chosen.run], ctx.root.dir);
+}
