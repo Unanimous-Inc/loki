@@ -69,8 +69,9 @@ assert(contains(broken, "expected '='"), broken);
 
 const lk = lock.empty("https://example.invalid/index.tdm");
 lk.packages.push(lock.locked("zlib", "1.0.0", "https://x/z.tgz", "aa", "bb", []));
-lk.packages.push(lock.locked("ansi", "1.2.0", "https://x/a.tgz", "cc", "dd",
-  [mf.req("zlib", "1.0.0")]));
+const ansi = lock.locked("ansi", "1.2.0", "https://x/a.tgz", "cc", "dd",
+  [mf.req("zlib", "1.0.0")]);
+lk.packages.push(lock.withBins(ansi, ["bin/ansi"], ["ansi-view"]));
 lk.paths.push(lock.pathDep("units", "../units", "/tmp/units"));
 lk.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
 
@@ -80,6 +81,7 @@ assert(text.indexOf("package \"ansi\"") < text.indexOf("package \"zlib\""), "pac
 assert(text.indexOf("path \"geometry\"") < text.indexOf("path \"units\""), "paths sort by name");
 assert(contains(text, "  version = \"1.2.0\"\n  url     = \"https://x/a.tgz\"\n  sha256  = \"cc\"\n"), text);
 assert(contains(text, "require = [{ name = \"zlib\", version = \"1.0.0\" }]"), text);
+assert(contains(text, "  bin     = [\"bin/ansi\"]\n  links   = [\"ansi-view\"]\n"), text);
 
 // a lock read back is the same lock
 const reread = parse(text, "loki.lock");

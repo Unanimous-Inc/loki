@@ -263,6 +263,63 @@ else
   bad "clean left build/ behind"
 fi
 
+
+# ------------------------------------------------------------------ bin/links
+
+prefix=$work/prefix
+mkdir -p "$prefix"
+(
+  cd ../tool || exit 1
+  "$loki" build >/dev/null 2>&1 || exit 1
+  LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1 || exit 1
+) || bad "tool did not build and install"
+
+if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
+  ok "install puts both the bin and the link on PATH"
+else
+  bad "install left no links" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
+said=$(cd ../tool && "$prefix/bin/tool-alt" 2>&1)
+if printf '%s' "$said" | grep -q "tool says hello"; then
+  ok "the link runs the installed binary"
+else
+  bad "the link did not run" "$said"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify accepts the installed links"
+else
+  bad "verify refused fresh links (status $status)" "$out"
+fi
+
+rm "$prefix/bin/tool-alt"
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "bin/tool-alt is missing"; then
+  ok "a missing link fails verify by name"
+else
+  bad "verify gave status $status for a missing link" "$out"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install 2>&1)
+if [ -L "$prefix/bin/tool-alt" ]; then
+  ok "install restores the link it was missing"
+else
+  bad "install did not restore the link" "$out"
+fi
+
+LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" remove tool >/dev/null 2>&1
+if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
+  ok "remove leaves no dangling link behind"
+else
+  bad "remove left links behind" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"

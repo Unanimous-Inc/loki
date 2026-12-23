@@ -15,6 +15,8 @@ export interface Locked {
   sha256: string;
   tree: string;
   requires: Req[];
+  bins: string[];
+  links: string[];
 }
 
 export interface PathDep {
@@ -39,7 +41,12 @@ export fn exists(dir: string): boolean {
 }
 
 export fn locked(name: string, version: string, url: string, digest: string, tree: string, requires: Req[]): Locked {
-  return { name: name, version: version, url: url, sha256: digest, tree: tree, requires: requires };
+  return { name: name, version: version, url: url, sha256: digest, tree: tree, requires: requires, bins: [], links: [] };
+}
+
+export fn withBins(item: Locked, bins: string[], links: string[]): Locked {
+  return { name: item.name, version: item.version, url: item.url, sha256: item.sha256, tree: item.tree,
+    requires: item.requires, bins: bins, links: links };
 }
 
 export fn pathDep(name: string, path: string, dir: string): PathDep {
@@ -70,14 +77,15 @@ export fn read(dir: string): Lock {
       for (const r of field(item, "require").items) {
         requires.push(mf.req(strOf(field(r, "name"), ""), strOf(field(r, "version"), "0.0.0")));
       }
-      lock.packages.push(locked(
+      const entry = locked(
         name,
         strOf(field(item, "version"), "0.0.0"),
         strOf(field(item, "url"), ""),
         strOf(field(item, "sha256"), ""),
         strOf(field(item, "tree"), ""),
         requires,
-      ));
+      );
+      lock.packages.push(withBins(entry, strList(field(item, "bin")), strList(field(item, "links"))));
     }
   }
 
@@ -117,6 +125,16 @@ fn requireList(requires: Req[]): string {
   return out + "]";
 }
 
+fn stringList(items: string[]): string {
+  if (items.length === 0) { return "[]"; }
+  let out = "[";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) { out = out + ", "; }
+    out = out + quoted(items[i]);
+  }
+  return out + "]";
+}
+
 // The lockfile's bytes. Sorted by name, fixed field order, one contiguous
 // block per dependency, so a change to one of them is one hunk in a diff.
 export fn render(lock: Lock): string {
@@ -151,6 +169,12 @@ export fn render(lock: Lock): string {
     text = text + "  sha256  = " + quoted(p.sha256) + "\n";
     text = text + "  tree    = " + quoted(p.tree) + "\n";
     text = text + "  require = " + requireList(p.requires) + "\n";
+    if (p.bins.length > 0) {
+      text = text + "  bin     = " + stringList(p.bins) + "\n";
+    }
+    if (p.links.length > 0) {
+      text = text + "  links   = " + stringList(p.links) + "\n";
+    }
     text = text + "}\n";
   }
   for (const p of paths) {
@@ -245,7 +269,13 @@ export fn resolve(m: Manifest, previous: Lock): Lock {
     if (!satisfies(r.version, lockedItem.version)) {
       throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + lockedItem.version + " is locked");
     }
-    lock.packages.push(lockedItem);
+    let entry = lockedItem;
+    const vendored = u.join(m.dir, "vendor/" + lockedItem.name);
+    if (mf.exists(vendored)) {
+      const dep = mf.load(vendored);
+      entry = withBins(lockedItem, dep.bins, dep.links);
+    }
+    lock.packages.push(entry);
   }
   for (let i = 0; i < m.deps.length; i++) {
     const dir = m.depDirs[i];
