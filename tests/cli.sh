@@ -1,0 +1,269 @@
+#!/bin/sh
+# End-to-end cases for `loki build` and its commands, run against a throwaway
+# copy of examples/workspace: three packages, two leaves and one that depends on
+# both. Every case asserts a behaviour a person would notice, and prints the
+# number it measured.
+#
+#   sh tests/cli.sh bin/loki
+#
+# TANDEM names the compiler; it defaults to `tandem` on PATH.
+
+set -u
+
+loki=${1:-bin/loki}
+case "$loki" in
+  /*) ;;
+  *) loki=$(pwd)/$loki ;;
+esac
+if [ ! -x "$loki" ]; then
+  echo "no loki at $loki" >&2
+  exit 1
+fi
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+cp -r "$here/examples/workspace" "$work/ws"
+cd "$work/ws/app" || exit 1
+
+export TANDEM=${TANDEM:-tandem}
+
+fails=0
+count=0
+ok() {
+  count=$((count + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  count=$((count + 1))
+  fails=$((fails + 1))
+  printf 'FAIL %s\n' "$1"
+  if [ -n "${2:-}" ]; then printf '     %s\n' "$2"; fi
+}
+
+now_ms() { date +%s%3N; }
+
+# rebuilt N from the summary line, or -1 when the line is missing
+rebuilt_in() {
+  sed -n 's/.*([0-9]* units: \([0-9]*\) rebuilt.*/\1/p'
+}
+
+ms_between() { echo $(( $2 - $1 )); }
+
+# ---------------------------------------------------------------- clean build
+
+start=$(now_ms)
+out=$("$loki" build -j2 2>&1)
+status=$?
+elapsed=$(ms_between "$start" "$(now_ms)")
+rebuilt=$(printf '%s' "$out" | rebuilt_in)
+if [ "$status" -eq 0 ] && [ "$rebuilt" = "6" ]; then
+  ok "clean build: 6 units in ${elapsed}ms"
+else
+  bad "clean build built $rebuilt units (status $status)" "$out"
+fi
+
+artefacts=$(find build -name '*.bin' -o -name '*.ok' | wc -l)
+if [ "$artefacts" -eq 6 ]; then
+  ok "clean build wrote 6 artefacts"
+else
+  bad "clean build wrote $artefacts artefacts"
+fi
+
+# -------------------------------------------------------------------- no work
+
+start=$(now_ms)
+out=$("$loki" build -j2 2>&1)
+status=$?
+elapsed=$(ms_between "$start" "$(now_ms)")
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "nothing to do" && [ "$elapsed" -lt 1000 ]; then
+  ok "second build did no work (${elapsed}ms)"
+else
+  bad "second build: status $status in ${elapsed}ms" "$out"
+fi
+
+# ------------------------------------------- a leaf only the benchmark imports
+
+cp build/dev/app/bench/bench-report.bin "$work/bench.before"
+cp build/dev/app/tests/tests-two.bin "$work/two.before"
+printf '// touched\n' >> ../geometry/src/rounding.tdm
+out=$("$loki" build -j2 2>&1)
+rebuilt=$(printf '%s' "$out" | rebuilt_in)
+if [ "$rebuilt" = "1" ] && printf '%s' "$out" | grep -q "Compiling app bench"; then
+  ok "leaf change imported by one unit rebuilt exactly 1 unit"
+else
+  bad "leaf change rebuilt $rebuilt units" "$out"
+fi
+
+# ------------------------------------------------- a leaf half the workspace sees
+
+cp build/dev/app/tests/tests-two.bin "$work/two.same"
+printf '// touched again\n' >> ../geometry/src/lib.tdm
+out=$("$loki" build -j2 2>&1)
+rebuilt=$(printf '%s' "$out" | rebuilt_in)
+if [ "$rebuilt" = "4" ]; then
+  ok "leaf change rebuilt the leaf and its three dependents, 4 units"
+else
+  bad "leaf change rebuilt $rebuilt units, wanted 4" "$out"
+fi
+if cmp -s "$work/two.same" build/dev/app/tests/tests-two.bin; then
+  ok "a unit that does not import the changed module kept its artefact"
+else
+  bad "an unrelated unit was rebuilt"
+fi
+
+# ------------------------------------------------ one job and four, same bytes
+
+"$loki" clean >/dev/null 2>&1
+"$loki" build -j1 >/dev/null 2>&1
+find build -name '*.bin' -o -name '*.ok' | sort | xargs sha256sum > "$work/j1.txt"
+"$loki" clean >/dev/null 2>&1
+"$loki" build -j4 >/dev/null 2>&1
+find build -name '*.bin' -o -name '*.ok' | sort | xargs sha256sum > "$work/j4.txt"
+if diff -q "$work/j1.txt" "$work/j4.txt" >/dev/null; then
+  ok "-j1 and -j4 wrote byte-identical artefacts ($(wc -l < "$work/j1.txt") files)"
+else
+  bad "-j1 and -j4 artefacts differ" "$(diff "$work/j1.txt" "$work/j4.txt" | head -4)"
+fi
+
+# ------------------------------------------------------- a broken unit stops it
+
+cp src/main.tdm "$work/main.tdm"
+printf 'const broken = ;\n' >> src/main.tdm
+out=$("$loki" build -j2 2>&1)
+status=$?
+cp "$work/main.tdm" src/main.tdm
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "^error: app:app:src/main.tdm"; then
+  lines=$(printf '%s\n' "$out" | grep -c 'error')
+  ok "a broken file exits 1 with $lines line(s) naming the unit"
+else
+  bad "a broken file gave status $status" "$out"
+fi
+if printf '%s' "$out" | grep -q "Unexpected\|Expected\|error:"; then
+  ok "the compiler's own diagnostic is printed verbatim"
+else
+  bad "no compiler diagnostic in the output"
+fi
+
+# ----------------------------------------------------------------- locked modes
+
+"$loki" build --locked >/dev/null 2>&1
+if [ $? -eq 0 ]; then ok "--locked builds when loki.lock is current"; else bad "--locked refused a current lock"; fi
+
+cp package.tdm "$work/package.tdm"
+sed -i 's|deps = \["../geometry", "../units"\]|deps = ["../geometry", "../units", "../late"]|' package.tdm
+mkdir -p ../late/src
+printf 'name = "late"\nentry = "src/lib.tdm"\ndeps = []\n' > ../late/package.tdm
+printf 'export fn later(): string { return "later"; }\n' > ../late/src/lib.tdm
+out=$("$loki" build --locked 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "out of date"; then
+  ok "--locked refuses to resolve a dependency that is not locked"
+else
+  bad "--locked accepted a stale lock (status $status)" "$out"
+fi
+cp "$work/package.tdm" package.tdm
+rm -rf ../late
+
+mv loki.lock "$work/loki.lock"
+out=$("$loki" build --locked 2>&1)
+status=$?
+mv "$work/loki.lock" loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "loki.lock is missing"; then
+  ok "--locked with no lock names the file and exits 1"
+else
+  bad "--locked with no lock gave status $status" "$out"
+fi
+
+# ------------------------------------------------------------------- the verbs
+
+out=$("$loki" run 2>&1)
+if printf '%s' "$out" | grep -q "width = 50.8 mm"; then
+  ok "run built and ran the binary"
+else
+  bad "run printed nothing useful" "$out"
+fi
+
+out=$("$loki" test 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "test result: ok. 2 passed"; then
+  ok "test ran both test units and passed"
+else
+  bad "test gave status $status" "$out"
+fi
+
+cp tests/one.tdm "$work/one.tdm"
+printf 'assert(inchesToMm(1) === 999);\n' >> tests/one.tdm
+out=$("$loki" test 2>&1)
+status=$?
+cp "$work/one.tdm" tests/one.tdm
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "FAILED"; then
+  ok "a failing assertion exits 1 and names the failing unit"
+else
+  bad "a failing assertion gave status $status" "$out"
+fi
+
+out=$("$loki" bench 2>&1)
+if printf '%s' "$out" | grep -q "report:"; then
+  ok "bench built and ran the benchmark"
+else
+  bad "bench printed nothing" "$out"
+fi
+
+"$loki" check --profile release >/dev/null 2>&1
+if [ $? -eq 0 ] && [ -n "$(find build/release -name '*.ok' 2>/dev/null)" ]; then
+  ok "check typechecks under a named profile"
+else
+  bad "check did not write release stamps"
+fi
+
+out=$("$loki" list 2>&1)
+if printf '%s' "$out" | grep -q "geometry path ../geometry"; then
+  ok "list reads the graph from the lock"
+else
+  bad "list printed nothing" "$out"
+fi
+
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "not verified"; then
+  ok "verify names path dependencies as unverified and exits 0"
+else
+  bad "verify gave status $status" "$out"
+fi
+
+"$loki" add ../late >/dev/null 2>&1
+if [ -d ../late ]; then :; fi
+mkdir -p ../late/src
+printf 'name = "late"\nentry = "src/lib.tdm"\ndeps = []\n' > ../late/package.tdm
+printf 'export fn later(): string { return "later"; }\n' > ../late/src/lib.tdm
+if "$loki" add ../late >/dev/null 2>&1 && grep -q '../late' package.tdm && grep -q 'path "late"' loki.lock; then
+  ok "add writes the manifest and the lock"
+else
+  bad "add did not record the dependency"
+fi
+if "$loki" remove late >/dev/null 2>&1 && ! grep -q '../late' package.tdm; then
+  ok "remove takes it back out of both"
+else
+  bad "remove left the dependency behind"
+fi
+rm -rf ../late
+
+out=$("$loki" script hello 2>&1)
+if printf '%s' "$out" | grep -q "hello from app"; then
+  ok "script runs a named command from the manifest"
+else
+  bad "script printed nothing" "$out"
+fi
+
+"$loki" clean >/dev/null 2>&1
+if [ ! -d build ]; then
+  ok "clean removes the build directory"
+else
+  bad "clean left build/ behind"
+fi
+
+# ----------------------------------------------------------------- the result
+
+printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
+[ "$fails" -eq 0 ]

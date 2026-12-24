@@ -1,0 +1,7 @@
+import { inchesToMm } from "../../geometry/src/lib.tdm";
+import { label } from "../../units/src/lib.tdm";
+import { describe } from "./format.tdm";
+
+const value = inchesToMm(2);
+println(label("two inches"));
+println(describe("width", value));

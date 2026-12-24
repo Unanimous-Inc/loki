@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # A job that builds tandem from source starts at 45 minutes: the compiler
+    # takes 20-25 on a single-CPU runner, and a loaded evening has taken the
+    # rest of the budget before.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install clang
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+
+      - name: build tandem
+        run: |
+          git clone --depth 1 --branch v4.12.0 https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "$RUNNER_TEMP/tandem/bin" >> "$GITHUB_PATH"
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+
+      - name: build loki
+        run: make
+
+      - name: unit cases
+        run: make unit
+
+      - name: command cases
+        run: make cli

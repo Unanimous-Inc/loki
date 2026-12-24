@@ -1,0 +1,6 @@
+import { label } from "../../units/src/lib.tdm";
+import { describe } from "../src/format.tdm";
+
+assert(label("x") === "[x]");
+assert(describe("w", 5) === "w = 5 mm");
+println("two: labels and shared format");

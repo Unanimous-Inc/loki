@@ -1,0 +1,20 @@
+# The package that depends on the two leaves.
+name = "app"
+entry = "src/main.tdm"
+deps = ["../geometry", "../units"]
+
+targets = [
+  { name = "app",   kind = "binary",    sources = ["src/main.tdm"], roots = ["src"] },
+  { name = "tests", kind = "test",      sources = ["tests/one.tdm", "tests/two.tdm"], roots = ["src", "tests"] },
+  { name = "bench", kind = "benchmark", sources = ["bench/report.tdm"], roots = ["src", "bench"] },
+]
+
+profiles = [
+  { name = "dev",     flags = ["-O0"] },
+  { name = "release", flags = ["-O3"] },
+]
+
+scripts = [
+  { name = "hello", run = "echo hello from app" },
+  { name = "where", run = "pwd" },
+]

@@ -1,42 +1,186 @@
 # Loki
 
-Loki is the name Tandem gives its package manager. Named after the trickster —
-an agent that bends tools to its will.
+The build half of Tandem's package manager. Resolution decides *what* a project
+is made of; loki decides *what to rebuild*, runs it in parallel, and gets out of
+the way.
 
-**Docs status:** this page describes a repository that holds no code, at
-`48b4f18`. There is no `loki` binary, no published package and no registry
-address, and this page will not name one until there is.
-
-## What works today
-
-Nothing installs through Loki. The compiler already resolves a *local* package
-directory on its own:
-
-```sh
-tandem pkg examples/packages/geometry   # the package and its load order
-tandem run app.tdm                      # a program whose package.tdm names deps
-```
-
-A package is a directory with a `package.tdm` beside its sources — `name`,
-`entry` and `deps`, where each dependency is a path to another such directory:
+A tandem project is a `package.tdm` beside its sources. Loki reads that file
+(it is the one the compiler already reads, extended rather than replaced),
+consumes `loki.lock` for the dependency graph, and turns the project into units
+of work with one content fingerprint each.
 
 ```
-name  = "myapp"
-entry = "main.tdm"
-deps  = ["../bell"]
+loki build            # every target, or one with --target
+loki run              # build a binary target and run it
+loki test             # build and run every test target
+loki bench            # build and run every benchmark target
+loki check            # typecheck everything, link nothing
+loki clean            # remove the build directory
+loki script <name>    # run a named script from package.tdm
 ```
 
-That is the whole package story in Tandem today: local directories, resolved
-by the compiler, with no download step. Bell's README has a worked example.
+Dependency commands read and write the lockfile: `install`, `add <path>`,
+`remove <name>`, `update`, `list`, `verify`.
 
-## What Loki is for
+Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
+`-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
+`--force` (rebuild even when current), `-v` (a unit's output when it succeeds).
 
-Fetching a package by name — a registry, a lockfile, a version solve, an
-install into a tree the compiler finds — is the job this repository exists for
-and does not do yet. When the first command lands, this page will carry the
-install line for it and the `--version` it reports; until then, a README that
-promised one would be the lie.
+## The manifest
 
-## Licence
+`package.tdm` keeps `name`, `entry` and `deps` exactly as `tandem pkg` defines
+them, and adds `compiler`, `catalog`, `require` from the package-manager spec
+plus the three keys the build needs.
 
-There is no licence file in this repository.
+```toml
+name     = "app"
+entry    = "src/main.tdm"
+compiler = "4.9.100"
+deps     = ["../geometry", "../units"]
+
+targets = [
+  { name = "app",   kind = "binary",    sources = ["src/main.tdm"], roots = ["src"] },
+  { name = "tests", kind = "test",      sources = ["tests/one.tdm", "tests/two.tdm"], roots = ["src", "tests"] },
+  { name = "bench", kind = "benchmark", sources = ["bench/report.tdm"], roots = ["src", "bench"] },
+  { name = "lib",   kind = "library",   roots = ["src"] },
+]
+
+profiles = [
+  { name = "dev",     flags = ["-O0"] },
+  { name = "release", flags = ["-O3"] },
+]
+
+scripts = [
+  { name = "hello", run = "echo hello from app" },
+]
+```
+
+- **Kinds.** A `binary`, `test` or `benchmark` target compiles one executable per
+  entry in `sources`. A `library` target compiles nothing: each of its files is
+  typechecked, and the unit's artefact is a stamp. `roots` are directories whose
+  `.tdm` files belong to the target — they are inputs to every unit of it, and
+  for a library they are the files that get a check unit each.
+- **Profiles.** `flags` are handed to the compiler verbatim (`-O0`…`-O3`, `-g`,
+  `--keep`). The profile is part of every fingerprint and every artefact path, so
+  dev and release artefacts never collide. With no `profiles` key, `dev` is
+  `-O0` and `release` is `-O3`.
+- **Scripts.** `loki script <name>` runs the command in the package directory
+  through `sh -c` with this terminal attached; `loki script` lists them.
+- Unknown keys are refused with a line number rather than ignored, because a
+  misspelled `targets` that silently did nothing would be worse.
+
+## Units and fingerprints
+
+A unit is one compiler invocation. Its fingerprint is a sha256 over:
+
+- the unit's own file and every `.tdm` file it reaches through `import`
+  statements (transitively, resolved on disk),
+- the action (`build` or `check`), the target name and the profile's flags,
+- the compiler version.
+
+Nothing else. No timestamps, no file sizes, no directory listing order: `touch`
+alone rebuilds nothing, and a change to a module rebuilds exactly the units that
+compile it and nothing else. The dependent units are not guessed from the package
+graph — they are the units whose import closure contains the changed file.
+
+Fingerprints and artefact paths live in `build/<profile>/state.tdm`. A unit is
+current when its fingerprint matches **and** its artefact is on disk; a check
+unit's artefact is the `.ok` stamp written after the typecheck passes, so a
+deleted stamp is a rebuild, not a false cache hit. A build where every unit is
+current does no work, prints nothing but one line, and returns in milliseconds.
+
+## Parallelism and failure
+
+Independent units run at once, `-j N` of them (default: one per core). Each
+unit's output is captured into its own buffer while it runs and is printed only
+if that unit fails, so `-j8` on twelve files never interleaves two compilers'
+diagnostics. Failures are printed in unit-key order, each under `error: <unit>`,
+with the compiler's own bytes beneath it.
+
+A unit waits for the library units of every package it depends on. When a unit
+fails, everything that has not started is skipped and counted, units already
+running are allowed to finish, and loki exits 1. A successful build prints one
+summary line with what was rebuilt and what was reused.
+
+The first unit of a parallel build runs alone: the compiler caches the runtime
+it links against in one directory shared by every process, and two processes
+that start on a cold cache write the same files at the same time.
+
+## The lockfile
+
+`loki.lock` is what resolution writes and the build reads. Exact versions only,
+sorted by name, one fixed field order, one block per dependency:
+
+```
+lockfile = 1
+catalog = "https://…/index.tdm"
+
+package "utf8" {
+  version = "1.2.0"
+  url     = "https://…/utf8-1.2.0.tar.gz"
+  sha256  = "9f2c…"
+  tree    = "a71b…"
+  require = []
+}
+path "geometry" { path = "../geometry" }
+```
+
+`build`, `run`, `test`, `bench` and `check` consume it: a locked registry package
+is taken from `vendor/<name>` and refused when it is not installed; a path
+dependency is resolved from `deps` and recorded as a marker. When the lock is
+missing or out of date, the command rewrites it first — unless `--locked` was
+given, in which case loki refuses to resolve and says what is stale and why. With
+a current lock, `--locked` writes nothing at all.
+
+`verify` recomputes every locked tree digest from `vendor/` and says every path
+dependency is *not verified*, because a directory being edited is not a fact the
+lock can hold. It makes no network call.
+
+## What is not in this build
+
+The registry half: catalog resolution over https, fetching and unpacking
+tarballs, and `add`/`update` against a catalog. This build resolves path
+dependencies (which is what a workspace is) and consumes a lockfile that
+resolution wrote; `loki add <path>` and `loki install` maintain the lock for
+path dependencies, and a `require` entry that is not already locked is refused
+by name instead of being guessed. The lockfile format above is complete, so the
+fetch path lands in it without a format change.
+
+## Proof
+
+`examples/workspace` is three packages: `geometry` and `units` (leaves, one
+library target each) and `app`, whose binary depends on both, with a test target
+of two units and a benchmark. Measured on the development box (2 cores, load
+2.4), `tandem 4.12.0`:
+
+```
+$ cd examples/workspace/app && loki build -j2      # from nothing
+    Finished dev in 1.15s (6 units: 6 rebuilt, 0 cached)
+
+$ loki build -j2                                  # no change
+    Finished dev in 0.00s (nothing to do, 6 units up to date)
+
+$ echo "// edit" >> ../geometry/src/rounding.tdm  # a leaf only the bench imports
+$ loki build -j2
+    Finished dev in 1.06s (6 units: 1 rebuilt, 5 cached)
+
+$ echo "// edit" >> ../geometry/src/lib.tdm       # a leaf three units import
+$ loki build -j2
+    Finished dev in 2.00s (6 units: 4 rebuilt, 2 cached)
+```
+
+`-j1` and `-j4` produce byte-identical artefacts; a broken file exits 1 with one
+`error:` line naming the unit and the compiler's diagnostic beneath it. Those
+cases, and the rest of the command surface, are `tests/cli.sh`.
+
+## Building loki
+
+Loki is written in tandem and builds itself once a compiler exists:
+
+```
+make            # tandem build src/main.tdm -o bin/loki
+make test       # tandem run tests/data.tdm && sh tests/cli.sh bin/loki
+```
+
+`make` uses the compiler directly only for bootstrapping; `loki build` in this
+repository builds loki with loki's own manifest.

@@ -1,0 +1,3 @@
+lockfile = 1
+path "geometry" { path = "../geometry" }
+path "units" { path = "../units" }
