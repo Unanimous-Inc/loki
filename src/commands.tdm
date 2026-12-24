@@ -255,7 +255,7 @@ export fn clean(ctx: Ctx): number {
     u.eline("loki: nothing to clean");
     return 0;
   }
-  if (ctx.opts.profile.length > 0 && ctx.opts.target.length === 0 && ctx.opts.words.length === 0) {
+  if (ctx.opts.profileGiven && ctx.opts.target.length === 0 && ctx.opts.words.length === 0) {
     const one = u.join(base, ctx.opts.profile);
     if (fs.exists(one)) { fs.rm(one, { recursive: true, force: true }); }
     u.eline("     Removed build/" + ctx.opts.profile);
