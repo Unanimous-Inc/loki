@@ -449,6 +449,33 @@ if grep -q 'name = "bad"' package.tdm; then
   "$loki" remove bad >/dev/null 2>&1
 fi
 
+# --------------------------------------------------- the registry: update/remove
+
+printf 'hello 0.3.0 http://127.0.0.1:%s/hello-0.3.0.tar.gz %s\n' "$port" "$h3" >> "$work/repo/index.tdm"
+out=$("$loki" update 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'version = "0.3.0"' loki.lock \
+   && grep -q 'hi three' vendor/hello/src/lib.tdm; then
+  ok "update raises hello 0.2.0 to the higher catalog version 0.3.0"
+else
+  bad "update gave status $status" "$out"
+fi
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ] && printf '%s' "$out" | grep -q 'ok hello 0.3.0'; then
+  ok "verify passes after the update"
+else
+  bad "verify after update" "$out"
+fi
+out=$("$loki" remove hello 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'require = \[\]' package.tdm \
+   && ! grep -q 'package "hello"' loki.lock && [ ! -d vendor/hello ]; then
+  ok "remove takes the registry package out of the manifest, the lock and vendor/"
+else
+  bad "remove hello gave status $status" "$out; $(cat loki.lock 2>/dev/null)"
+fi
+
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
