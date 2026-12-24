@@ -244,7 +244,7 @@ fi
 rm "$LOKI_PREFIX/lib/geometry/src/lib.tdm"
 out=$("$loki" verify 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "lib/geometry/src/lib.tdm is missing"; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "lib/geometry is not importable"; then
   ok "verify fails an installed package whose entry is gone"
 else
   bad "verify gave status $status for a module without its entry" "$out"

@@ -341,24 +341,27 @@ export fn prefixDir(): string {
   throw new Error("no install prefix: set LOKI_PREFIX or HOME");
 }
 
-// Each `bin` is installed under its own name; each `links` name points at the
-// first of them -- the multicall shape, one binary and the names it answers to.
-fn linkTarget(name: string, bins: string[], links: string[]): string {
-  let target = "";
-  if (bins.length > 0 && name === u.base(bins[0])) { target = u.base(bins[0]); }
-  for (const b of bins) {
-    if (name === u.base(b)) { target = u.base(b); }
+// The first `bin` is installed under the package's own name, any further one as
+// `<pkg>-<file>`; each `links` name points at the first -- the multicall shape,
+// one binary and the names it answers to.
+fn binName(pkg: string, bins: string[], i: number): string {
+  if (i === 0) { return pkg; }
+  return pkg + "-" + u.base(bins[i]);
+}
+
+fn linkTarget(pkg: string, name: string, bins: string[], links: string[]): string {
+  for (let i = 0; i < bins.length; i++) {
+    if (name === binName(pkg, bins, i)) { return u.base(bins[i]); }
   }
-  if (target.length > 0) { return target; }
   for (const l of links) {
     if (l === name) { return u.base(bins[0]); }
   }
   return "";
 }
 
-export fn installedNames(bins: string[], links: string[]): string[] {
+export fn installedNames(pkg: string, bins: string[], links: string[]): string[] {
   const names: string[] = [];
-  for (const b of bins) { names.push(u.base(b)); }
+  for (let i = 0; i < bins.length; i++) { names.push(binName(pkg, bins, i)); }
   for (const l of links) {
     let known = false;
     for (const n of names) { if (n === l) { known = true; } }
@@ -391,13 +394,13 @@ export fn installOne(prefix: string, pkg: string, dir: string, bins: string[], l
     fs.cp(src, dest);
     fs.chmod(dest, 493);
   }
-  for (const name of installedNames(bins, links)) {
-    putLink(prefix, pkg, name, linkTarget(name, bins, links));
+  for (const name of installedNames(pkg, bins, links)) {
+    putLink(prefix, pkg, name, linkTarget(pkg, name, bins, links));
   }
 }
 
 export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: string[]): void {
-  for (const name of installedNames(bins, links)) {
+  for (const name of installedNames(pkg, bins, links)) {
     const path = u.join(prefix, "bin/" + name);
     let existing = "";
     try { existing = fs.readlink(path); } catch (e) { existing = ""; }
@@ -411,14 +414,14 @@ export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: strin
 // "" when every name exists and points at this package's binary, else the first
 // problem, worded the way the user will hit it.
 export fn badLink(prefix: string, pkg: string, bins: string[], links: string[]): string {
-  for (const name of installedNames(bins, links)) {
+  for (const name of installedNames(pkg, bins, links)) {
     const path = u.join(prefix, "bin/" + name);
     let existing = "";
     try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+    const want = "../apps/" + pkg + "/" + linkTarget(pkg, name, bins, links);
     if (existing.length === 0) {
-      return "bin/" + name + " is missing (expected a link to apps/" + pkg + "/" + linkTarget(name, bins, links) + ")";
+      return "bin/" + name + " is missing (expected a link to apps/" + pkg + "/" + linkTarget(pkg, name, bins, links) + ")";
     }
-    const want = "../apps/" + pkg + "/" + linkTarget(name, bins, links);
     if (existing !== want) {
       return "bin/" + name + " points at " + existing + ", not " + want;
     }

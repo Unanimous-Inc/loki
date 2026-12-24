@@ -180,9 +180,10 @@ guessed at. A consumer writes `import { connect } from "redis"`, or
 locked package) to `$LOKI_PREFIX/lib/<name>/`, which is where the loader reads
 `package.tdm` and follows its `entry`; `$LOKI_PREFIX` defaults to `~/.loki`.
 For a package that declares `bin`, each artefact is copied to
-`$LOKI_PREFIX/apps/<name>/` and symlinked into `$LOKI_PREFIX/bin/` under its own
-name — and every name in `links` is symlinked to the first of them, so one
-binary answers to several names. `loki list` and `loki verify` print the entry
+`$LOKI_PREFIX/apps/<name>/` and symlinked into `$LOKI_PREFIX/bin/`: the first
+under the package's own name, any further one as `<package>-<file>` — and every
+name in `links` is symlinked to the first, so one binary answers to several
+names. `loki list` and `loki verify` print the entry
 so you can see what a bare import resolves to, and `verify` fails when an
 installed entry or link is missing or points somewhere else. `loki remove`
 takes the module and every link back out, leaving no dangling name on `PATH`.
