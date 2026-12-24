@@ -55,6 +55,28 @@ scripts = [
 ]
 ```
 
+### Keys
+
+Every key loki reads, and nothing else — an unknown key is refused with its line
+number:
+
+| key | required | type | meaning |
+| --- | --- | --- | --- |
+| `name` | yes | string | the package name a bare import and the lock use |
+| `entry` | yes | string | the module `import … from "<name>"` resolves to; a manifest without one is refused by name |
+| `deps` | no | `string[]` | path dependencies, as written relative to the package |
+| `require` | no | `{ name, version }[]` | locked requirements, matched against `loki.lock` |
+| `compiler` | no | string | the compiler version the package expects |
+| `catalog` | no | string | the catalog the lock records |
+| `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
+| `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
+| `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
+| `bin` | no | `string[]` | artefacts `loki install` copies to `$PREFIX/apps/<name>/` and links into `$PREFIX/bin/` |
+| `links` | no | `string[]` | bare extra names that point at the first `bin` |
+
+`bin` entries are package-relative paths to built artefacts; each `links` name
+must be a bare name (no `/`) and needs a `bin` to point at.
+
 - **Kinds.** A `binary`, `test` or `benchmark` target compiles one executable per
   entry in `sources`. A `library` target compiles nothing: each of its files is
   typechecked, and the unit's artefact is a stamp. `roots` are directories whose
@@ -132,9 +154,39 @@ missing or out of date, the command rewrites it first — unless `--locked` was
 given, in which case loki refuses to resolve and says what is stale and why. With
 a current lock, `--locked` writes nothing at all.
 
-`verify` recomputes every locked tree digest from `vendor/` and says every path
-dependency is *not verified*, because a directory being edited is not a fact the
-lock can hold. It makes no network call.
+`verify` recomputes every locked tree digest from `vendor/`, checks that every
+installed package's entry is where a bare import will look for it, and says
+every path dependency is *not verified*, because a directory being edited is not
+a fact the lock can hold. It makes no network call.
+
+## Installing: `bin`, `links` and bare imports
+
+A package's manifest names the modules a bare import resolves to and the
+binaries it installs:
+
+```toml
+name  = "redis"
+entry = "src/lib.tdm"          # required: `import { connect } from "redis"`
+bin   = ["build/dev/redis/redis/src-main.bin"]
+links = ["redis-cli"]          # extra names that answer to that binary
+```
+
+`entry` is required — a manifest without one is refused by name rather than
+guessed at. A consumer writes `import { connect } from "redis"`, or
+`"redis.tdm"`, or `"redis/src/sub.tdm"` for a subpath, never
+`"redis/src/main.tdm"`.
+
+`loki install` copies each package (the root, its path dependencies and every
+locked package) to `$LOKI_PREFIX/lib/<name>/`, which is where the loader reads
+`package.tdm` and follows its `entry`; `$LOKI_PREFIX` defaults to `~/.loki`.
+For a package that declares `bin`, each artefact is copied to
+`$LOKI_PREFIX/apps/<name>/` and symlinked into `$LOKI_PREFIX/bin/`: the first
+under the package's own name, any further one as `<package>-<file>` — and every
+name in `links` is symlinked to the first, so one binary answers to several
+names. `loki list` and `loki verify` print the entry
+so you can see what a bare import resolves to, and `verify` fails when an
+installed entry or link is missing or points somewhere else. `loki remove`
+takes the module and every link back out, leaving no dangling name on `PATH`.
 
 ## What is not in this build
 

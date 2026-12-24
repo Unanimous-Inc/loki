@@ -1,0 +1,12 @@
+# A package that installs a binary under two names: the one it is called by and
+# the one `links` adds.
+name = "tool"
+entry = "src/main.tdm"
+deps = []
+
+targets = [
+  { name = "tool", kind = "binary", sources = ["src/main.tdm"], roots = ["src"] },
+]
+
+bin = ["build/dev/tool/tool/src-main.bin"]
+links = ["tool-alt"]

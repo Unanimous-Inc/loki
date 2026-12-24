@@ -36,6 +36,8 @@ export interface Manifest {
   scripts: Script[];
   profiles: string[];
   flags: string[][];
+  bins: string[];    // executables this package installs (`bin`)
+  links: string[];   // extra names that point at the first of them (`links`)
   text: string;     // the file's bytes, for commands that edit one entry
   doc: Doc;
 }
@@ -78,6 +80,7 @@ fn knownKey(k: string): boolean {
   if (k === "name" || k === "entry" || k === "deps" || k === "require") { return true; }
   if (k === "compiler" || k === "catalog") { return true; }
   if (k === "targets" || k === "scripts" || k === "profiles") { return true; }
+  if (k === "bin" || k === "links") { return true; }
   return false;
 }
 
@@ -94,7 +97,7 @@ export fn load(dirIn: string): Manifest {
   for (const entry of doc.entries) {
     if (!knownKey(entry.key)) {
       throw new Error("package.tdm:" + String(atLine(text, entry.value.start))
-        + ": unknown key '" + entry.key + "' (name, entry, deps, require, compiler, catalog, targets, scripts, profiles)");
+        + ": unknown key '" + entry.key + "' (name, entry, deps, require, compiler, catalog, targets, scripts, profiles, bin, links)");
     }
   }
 
@@ -102,7 +105,19 @@ export fn load(dirIn: string): Manifest {
   if (name.length === 0) {
     throw new Error("package.tdm: a package needs a name");
   }
-  const entry = strOf(field(root, "entry"), "src/main.tdm");
+  const entryNode = field(root, "entry");
+  if (entryNode.kind === "none") {
+    throw new Error("package.tdm: " + name + " declares no entry — a bare import of \"" + name
+      + "\" has nothing to resolve to; add `entry = \"src/lib.tdm\"`");
+  }
+  const entry = strOf(entryNode, "");
+  if (entry.length === 0) {
+    throw new Error("package.tdm: " + name + " has an empty entry; name the module a bare import of \""
+      + name + "\" resolves to");
+  }
+  if (!fs.exists(u.join(dir, entry))) {
+    throw new Error("package.tdm: " + name + "'s entry " + entry + " is not a file in " + dir);
+  }
 
   const deps = strList(field(root, "deps"));
   const depDirs: string[] = [];
@@ -190,6 +205,17 @@ export fn load(dirIn: string): Manifest {
     flags.push(["-O3"]);
   }
 
+  const bins = strList(field(root, "bin"));
+  const links = strList(field(root, "links"));
+  for (const link of links) {
+    if (link.length === 0 || link.indexOf("/") >= 0) {
+      throw new Error("package.tdm: link name '" + link + "' must be a bare name");
+    }
+  }
+  if (links.length > 0 && bins.length === 0) {
+    throw new Error("package.tdm: links name a binary that `bin` does not declare");
+  }
+
   const m: Manifest = {
     dir: dir,
     file: file,
@@ -204,6 +230,8 @@ export fn load(dirIn: string): Manifest {
     scripts: scripts,
     profiles: profiles,
     flags: flags,
+    bins: bins,
+    links: links,
     text: text,
     doc: doc,
   };

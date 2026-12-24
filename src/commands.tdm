@@ -269,10 +269,20 @@ export fn clean(ctx: Ctx): number {
 export fn list(ctx: Ctx): number {
   const lines: string[] = [];
   for (const p of ctx.locked.paths) {
-    lines.push(p.name + " " + "path " + p.path);
+    let entry = "";
+    for (const dir of ctx.root.depDirs) {
+      const dep = mf.load(dir);
+      if (dep.name === p.name) { entry = dep.entry; }
+    }
+    lines.push(p.name + " " + "path " + p.path + (entry.length > 0 ? "  entry " + entry : ""));
   }
   for (const p of ctx.locked.packages) {
-    lines.push(p.name + " " + p.version + " " + p.url);
+    let entry = "";
+    const vendored = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (fs.exists(u.join(vendored, "package.tdm"))) {
+      try { entry = mf.load(vendored).entry; } catch (e) { entry = ""; }
+    }
+    lines.push(p.name + " " + p.version + " " + p.url + (entry.length > 0 ? "  entry " + entry : ""));
   }
   lines.sort();
   for (const line of lines) { u.line(line); }
@@ -301,6 +311,16 @@ export fn verify(ctx: Ctx): number {
     checked = checked + 1;
     u.line("ok " + p.name + " " + p.version);
   }
+  const badLink = withBins(ctx, "verify");
+  if (badLink.length > 0) {
+    u.eline("loki: " + badLink + " — not verified");
+    bad = bad + 1;
+  }
+  const badMod = withModules(ctx, "verify");
+  if (badMod.length > 0) {
+    u.eline("loki: " + badMod + " — not verified");
+    bad = bad + 1;
+  }
   for (const p of ctx.locked.paths) {
     u.eline("loki: " + p.path + " is a path dependency — not verified");
   }
@@ -309,6 +329,224 @@ export fn verify(ctx: Ctx): number {
     u.eline("loki: the lock has nothing to verify");
   }
   return 0;
+}
+
+// ---- installed binaries: `bin` and `links` ---------------------------------
+
+export fn prefixDir(): string {
+  const env = os.getenv("LOKI_PREFIX");
+  if (env !== undefined && env.length > 0) { return u.clean(env); }
+  const home = os.getenv("HOME");
+  if (home !== undefined && home.length > 0) { return u.join(home, ".loki"); }
+  throw new Error("no install prefix: set LOKI_PREFIX or HOME");
+}
+
+// The first `bin` is installed under the package's own name, any further one as
+// `<pkg>-<file>`; each `links` name points at the first -- the multicall shape,
+// one binary and the names it answers to.
+fn binName(pkg: string, bins: string[], i: number): string {
+  if (i === 0) { return pkg; }
+  return pkg + "-" + u.base(bins[i]);
+}
+
+fn linkTarget(pkg: string, name: string, bins: string[], links: string[]): string {
+  for (let i = 0; i < bins.length; i++) {
+    if (name === binName(pkg, bins, i)) { return u.base(bins[i]); }
+  }
+  for (const l of links) {
+    if (l === name) { return u.base(bins[0]); }
+  }
+  return "";
+}
+
+export fn installedNames(pkg: string, bins: string[], links: string[]): string[] {
+  const names: string[] = [];
+  for (let i = 0; i < bins.length; i++) { names.push(binName(pkg, bins, i)); }
+  for (const l of links) {
+    let known = false;
+    for (const n of names) { if (n === l) { known = true; } }
+    if (!known) { names.push(l); }
+  }
+  return names;
+}
+
+fn putLink(prefix: string, pkg: string, name: string, target: string): void {
+  const path = u.join(prefix, "bin/" + name);
+  const relative = "../apps/" + pkg + "/" + target;
+  let existing = "";
+  try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+  if (existing === relative) { return; }
+  if (existing.length > 0 || fs.exists(path)) { fs.unlink(path); }
+  fs.symlink(relative, path);
+}
+
+export fn installOne(prefix: string, pkg: string, dir: string, bins: string[], links: string[]): void {
+  if (bins.length === 0) { return; }
+  const apps = u.join(prefix, "apps/" + pkg);
+  fs.mkdir(apps, { recursive: true });
+  fs.mkdir(u.join(prefix, "bin"), { recursive: true });
+  for (const b of bins) {
+    const src = u.join(dir, b);
+    if (!fs.exists(src)) {
+      throw new Error("cannot install " + pkg + ": " + b + " is not there (run `loki build` first)");
+    }
+    const dest = u.join(apps, u.base(b));
+    fs.cp(src, dest);
+    fs.chmod(dest, 493);
+  }
+  for (const name of installedNames(pkg, bins, links)) {
+    putLink(prefix, pkg, name, linkTarget(pkg, name, bins, links));
+  }
+}
+
+export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: string[]): void {
+  for (const name of installedNames(pkg, bins, links)) {
+    const path = u.join(prefix, "bin/" + name);
+    let existing = "";
+    try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+    if (existing.length > 0) { fs.unlink(path); continue; }
+    if (fs.exists(path)) { fs.unlink(path); }
+  }
+  const apps = u.join(prefix, "apps/" + pkg);
+  if (fs.exists(apps)) { fs.rm(apps, { recursive: true, force: true }); }
+}
+
+// "" when every name exists and points at this package's binary, else the first
+// problem, worded the way the user will hit it.
+export fn badLink(prefix: string, pkg: string, bins: string[], links: string[]): string {
+  for (const name of installedNames(pkg, bins, links)) {
+    const path = u.join(prefix, "bin/" + name);
+    let existing = "";
+    try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+    const want = "../apps/" + pkg + "/" + linkTarget(pkg, name, bins, links);
+    if (existing.length === 0) {
+      return "bin/" + name + " is missing (expected a link to apps/" + pkg + "/" + linkTarget(pkg, name, bins, links) + ")";
+    }
+    if (existing !== want) {
+      return "bin/" + name + " points at " + existing + ", not " + want;
+    }
+  }
+  return "";
+}
+
+// Every package that declares binaries: the root, its path dependencies and
+// whatever came out of the lock.
+fn withBins(ctx: Ctx, run: string): string {
+  const prefix = prefixDir();
+  const root = ctx.root;
+  if (root.bins.length > 0) {
+    if (run === "install") { installOne(prefix, root.name, root.dir, root.bins, root.links); }
+    if (run === "verify") {
+      const problem = badLink(prefix, root.name, root.bins, root.links);
+      if (problem.length > 0) { return root.name + ": " + problem; }
+    }
+    if (run === "remove") { uninstallOne(prefix, root.name, root.bins, root.links); }
+  }
+  for (const dir of root.depDirs) {
+    const dep = mf.load(dir);
+    if (dep.bins.length === 0) { continue; }
+    if (run === "install") { installOne(prefix, dep.name, dep.dir, dep.bins, dep.links); }
+    if (run === "verify") {
+      const problem = badLink(prefix, dep.name, dep.bins, dep.links);
+      if (problem.length > 0) { return dep.name + ": " + problem; }
+    }
+  }
+  for (const p of ctx.locked.packages) {
+    if (p.bins.length === 0) { continue; }
+    const dir = u.join(root.dir, "vendor/" + p.name);
+    if (run === "install") { installOne(prefix, p.name, dir, p.bins, p.links); }
+    if (run === "verify") {
+      const problem = badLink(prefix, p.name, p.bins, p.links);
+      if (problem.length > 0) { return p.name + ": " + problem; }
+    }
+  }
+  return "";
+}
+
+// ---- installed modules: `lib/<name>/` so a bare import resolves ------------
+
+fn copyTree(from: string, to: string): void {
+  fs.mkdir(to, { recursive: true });
+  const listing = fs.readdir(from, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name === "build" || name === ".git") { continue; }
+    const src = from + "/" + name;
+    const dest = to + "/" + name;
+    let isDir = listing.types[i] === "dir";
+    if (listing.types[i] !== "dir" && listing.types[i] !== "file") {
+      const st = fs.stat(src);
+      isDir = st.isDirectory;
+    }
+    if (isDir) { copyTree(src, dest); continue; }
+    fs.cp(src, dest);
+  }
+}
+
+// A package a bare `import "<name>"` can find: the loader reads
+// `<prefix>/lib/<name>/package.tdm` and follows its `entry`.
+export fn installModule(prefix: string, m: mf.Manifest): void {
+  const dest = u.join(prefix, "lib/" + m.name);
+  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+  copyTree(m.dir, dest);
+}
+
+export fn uninstallModule(prefix: string, name: string): void {
+  const dest = u.join(prefix, "lib/" + name);
+  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+}
+
+// "" when the module resolves or is not installed at all, else the reason a
+// bare import of it would fail.
+export fn badModule(prefix: string, name: string): string {
+  const dest = u.join(prefix, "lib/" + name);
+  if (!fs.exists(dest)) { return ""; }
+  try {
+    const installed = mf.load(dest);
+    if (!fs.exists(u.join(dest, installed.entry))) {
+      return "lib/" + name + "/" + installed.entry + " is missing, so a bare import of " + name + " will not resolve";
+    }
+  } catch (e) {
+    return "lib/" + name + " is not importable: " + String(e);
+  }
+  return "";
+}
+
+fn withModules(ctx: Ctx, run: string): string {
+  const prefix = prefixDir();
+  const seen: string[] = [];
+  if (run === "install") { installModule(prefix, ctx.root); }
+  seen.push(ctx.root.name);
+  for (const dir of ctx.root.depDirs) {
+    const dep = mf.load(dir);
+    if (run === "install") { installModule(prefix, dep); }
+    if (run === "verify") {
+      const problem = badModule(prefix, dep.name);
+      if (problem.length > 0) { return problem; }
+    }
+    seen.push(dep.name);
+  }
+  for (const p of ctx.locked.packages) {
+    let already = false;
+    for (const n of seen) { if (n === p.name) { already = true; } }
+    if (already) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (run === "install") {
+      if (!fs.exists(u.join(dir, "package.tdm"))) {
+        throw new Error("cannot install " + p.name + ": vendor/" + p.name + " has no package.tdm");
+      }
+      installModule(prefix, mf.load(dir));
+    }
+    if (run === "verify") {
+      const problem = badModule(prefix, p.name);
+      if (problem.length > 0) { return problem; }
+    }
+  }
+  if (run === "verify") {
+    const problem = badModule(prefix, ctx.root.name);
+    if (problem.length > 0) { return problem; }
+  }
+  return "";
 }
 
 export fn install(ctx: Ctx): number {
@@ -329,6 +567,10 @@ export fn install(ctx: Ctx): number {
   } else {
     u.eline("     loki.lock is up to date with " + ctx.root.name);
   }
+  const installed = ctx;
+  installed.locked = fresh;
+  withBins(installed, "install");
+  withModules(installed, "install");
   return 0;
 }
 
@@ -395,6 +637,19 @@ export fn remove(ctx: Ctx, name: string): number {
     keep.push(ctx.root.deps[i]);
   }
   if (!found) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
+  for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
+    const dep = mf.load(ctx.root.depDirs[i]);
+    if (dep.name === name) {
+      uninstallOne(prefixDir(), name, dep.bins, dep.links);
+      uninstallModule(prefixDir(), name);
+    }
+  }
+  for (const p of ctx.locked.packages) {
+    if (p.name === name) {
+      uninstallOne(prefixDir(), name, p.bins, p.links);
+      uninstallModule(prefixDir(), name);
+    }
+  }
   fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
   const reread = mf.load(ctx.root.dir);
   const fresh = lock.resolve(reread, ctx.locked);

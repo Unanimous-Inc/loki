@@ -27,6 +27,9 @@ cp -r "$here/examples/workspace" "$work/ws"
 cd "$work/ws/app" || exit 1
 
 export TANDEM=${TANDEM:-tandem}
+# Never install into the real home: every install case lands under $work.
+LOKI_PREFIX="$work/prefix"
+export LOKI_PREFIX
 
 fails=0
 count=0
@@ -224,6 +227,30 @@ else
   bad "list printed nothing" "$out"
 fi
 
+"$loki" install >/dev/null 2>&1
+if [ -f "$LOKI_PREFIX/lib/geometry/package.tdm" ] && [ -f "$LOKI_PREFIX/lib/geometry/src/lib.tdm" ]; then
+  ok "install puts a package where a bare import finds it"
+else
+  bad "install left no module under lib/" "$(ls "$LOKI_PREFIX/lib" 2>&1)"
+fi
+
+out=$("$loki" list 2>&1)
+if printf '%s' "$out" | grep -q "geometry path ../geometry  entry src/lib.tdm"; then
+  ok "list shows the entry a bare import resolves to"
+else
+  bad "list did not show the entry" "$out"
+fi
+
+rm "$LOKI_PREFIX/lib/geometry/src/lib.tdm"
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "lib/geometry is not importable"; then
+  ok "verify fails an installed package whose entry is gone"
+else
+  bad "verify gave status $status for a module without its entry" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
 out=$("$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "not verified"; then
@@ -231,6 +258,17 @@ if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "not verified"; then
 else
   bad "verify gave status $status" "$out"
 fi
+
+mkdir -p ../bare
+printf 'name = "bare"\ndeps = []\n' > ../bare/package.tdm
+out=$(cd ../bare && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "declares no entry"; then
+  ok "a package with no entry is refused by name"
+else
+  bad "a package with no entry gave status $status" "$out"
+fi
+rm -rf ../bare
 
 "$loki" add ../late >/dev/null 2>&1
 if [ -d ../late ]; then :; fi
@@ -261,6 +299,63 @@ if [ ! -d build ]; then
   ok "clean removes the build directory"
 else
   bad "clean left build/ behind"
+fi
+
+
+# ------------------------------------------------------------------ bin/links
+
+prefix=$work/prefix
+mkdir -p "$prefix"
+(
+  cd ../tool || exit 1
+  "$loki" build >/dev/null 2>&1 || exit 1
+  LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1 || exit 1
+) || bad "tool did not build and install"
+
+if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
+  ok "install puts both the bin and the link on PATH"
+else
+  bad "install left no links" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
+said=$(cd ../tool && "$prefix/bin/tool-alt" 2>&1)
+if printf '%s' "$said" | grep -q "tool says hello"; then
+  ok "the link runs the installed binary"
+else
+  bad "the link did not run" "$said"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify accepts the installed links"
+else
+  bad "verify refused fresh links (status $status)" "$out"
+fi
+
+rm "$prefix/bin/tool-alt"
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "bin/tool-alt is missing"; then
+  ok "a missing link fails verify by name"
+else
+  bad "verify gave status $status for a missing link" "$out"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install 2>&1)
+if [ -L "$prefix/bin/tool-alt" ]; then
+  ok "install restores the link it was missing"
+else
+  bad "install did not restore the link" "$out"
+fi
+
+LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" remove tool >/dev/null 2>&1
+if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
+  ok "remove leaves no dangling link behind"
+else
+  bad "remove left links behind" "$(ls -l "$prefix/bin" 2>&1)"
 fi
 
 # ----------------------------------------------------------------- the result
