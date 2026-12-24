@@ -22,7 +22,8 @@ fi
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM
+server_pid=""
+trap 'rm -rf "$work"; if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null; fi' EXIT INT TERM
 cp -r "$here/examples/workspace" "$work/ws"
 cd "$work/ws/app" || exit 1
 
@@ -356,6 +357,96 @@ if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix
   ok "remove leaves no dangling link behind"
 else
   bad "remove left links behind" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
+# ------------------------------------------------------- the registry: add/install
+
+mkrepo() {
+  rm -rf "$work/repo"
+  mkdir -p "$work/repo/hello/src"
+  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello/package.tdm"
+  printf 'export fn hi(): string { return "hi"; }\n' > "$work/repo/hello/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.1.0.tar.gz -C hello package.tdm src )
+  mkdir -p "$work/repo/hello2/src"
+  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello2/package.tdm"
+  printf 'export fn hi(): string { return "hi two"; }\n' > "$work/repo/hello2/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.2.0.tar.gz -C hello2 package.tdm src )
+  mkdir -p "$work/repo/hello3/src"
+  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello3/package.tdm"
+  printf 'export fn hi(): string { return "hi three"; }\n' > "$work/repo/hello3/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.3.0.tar.gz -C hello3 package.tdm src )
+  mkdir -p "$work/repo/bad/src"
+  printf 'name = "bad"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/bad/package.tdm"
+  printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm src )
+  h1=$(sha256sum "$work/repo/hello-0.1.0.tar.gz" | cut -d' ' -f1)
+  h2=$(sha256sum "$work/repo/hello-0.2.0.tar.gz" | cut -d' ' -f1)
+  h3=$(sha256sum "$work/repo/hello-0.3.0.tar.gz" | cut -d' ' -f1)
+  hb=$(sha256sum "$work/repo/bad-0.1.0.tar.gz" | cut -d' ' -f1)
+  {
+    printf '# test catalog\n'
+    printf 'hello 0.1.0 http://127.0.0.1:%s/hello-0.1.0.tar.gz %s\n' "$port" "$h1"
+    printf 'hello 0.2.0 http://127.0.0.1:%s/hello-0.2.0.tar.gz %s\n' "$port" "$h2"
+    printf 'bad   0.1.0 http://127.0.0.1:%s/bad-0.1.0.tar.gz %s\n' "$port" "0000000000000000000000000000000000000000000000000000000000000000"
+  } > "$work/repo/index.tdm"
+}
+
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+mkrepo
+( cd "$work/repo" && python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+server_pid=$!
+sleep 1
+printf 'catalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" >> package.tdm
+
+out=$("$loki" add hello 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'name = "hello", version = "0.2.0"' package.tdm \
+   && grep -q 'package "hello"' loki.lock && grep -q 'version = "0.2.0"' loki.lock \
+   && [ -f vendor/hello/package.tdm ]; then
+  ok "add resolves hello from the catalog, fetches it and locks it"
+else
+  bad "add hello failed (status $status)" "$out; $(cat loki.lock 2>/dev/null)"
+fi
+
+out=$("$loki" list 2>&1)
+if printf '%s' "$out" | grep -q 'hello 0.2.0 http://127.0.0.1:'; then
+  ok "list shows the locked registry package"
+else
+  bad "list did not show hello" "$out"
+fi
+
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'ok hello 0.2.0'; then
+  ok "verify recomputes the fetched tree and passes"
+else
+  bad "verify of a fetched package gave status $status" "$out"
+fi
+
+printf '// tampered\n' >> vendor/hello/src/lib.tdm
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'does not match the lock'; then
+  ok "verify refuses a vendor tree edited after fetch"
+else
+  bad "verify accepted a tampered tree (status $status)" "$out"
+fi
+out=$("$loki" install 2>&1)
+if [ $? -eq 0 ] && "$loki" verify >/dev/null 2>&1; then
+  ok "install refetches a tree that no longer matches the lock"
+else
+  bad "install did not repair the tampered tree" "$out"
+fi
+
+out=$("$loki" add bad 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && [ ! -d vendor/bad ]; then
+  ok "a tarball whose sha256 does not match the catalog is refused before unpacking"
+else
+  bad "checksum mismatch gave status $status" "$out"
+fi
+if grep -q 'name = "bad"' package.tdm; then
+  "$loki" remove bad >/dev/null 2>&1
 fi
 
 # ----------------------------------------------------------------- the result

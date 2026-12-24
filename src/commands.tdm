@@ -1,12 +1,14 @@
 // The commands. Each one answers with the process exit status, so `main` only
 // has to pass it on.
 
-import { Manifest, Target } from "./manifest.tdm";
+import { Manifest, Target, Req } from "./manifest.tdm";
 import { Lock } from "./lock.tdm";
 import { Graph, Unit } from "./graph.tdm";
 import { Outcome, UnitResult, BuildCtx } from "./build.tdm";
 import * as mf from "./manifest.tdm";
 import * as lock from "./lock.tdm";
+import * as registry from "./registry.tdm";
+import * as catalog from "./catalog.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -59,6 +61,22 @@ export fn ctxFor(opts: Options): Ctx {
     lock.write(opts.dir, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
+  return { root: root, locked: current, opts: opts };
+}
+
+
+// The context for dependency commands: it reads the manifest and the lock as
+// they are, without resolving first, because resolving is what the command does.
+export fn ctxLoose(opts: Options): Ctx {
+  const root = mf.load(opts.dir);
+  if (root.compiler.length > 0 && mf.compareVersions(process.versions.tandem, root.compiler) < 0) {
+    throw new Error("package.tdm wants tandem >= " + root.compiler + ", this is " + process.versions.tandem);
+  }
+  if (!mf.hasProfile(root, opts.profile)) {
+    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+  }
+  if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
+  const current = lock.exists(opts.dir) ? lock.read(opts.dir) : lock.empty(root.catalog);
   return { root: root, locked: current, opts: opts };
 }
 
@@ -550,7 +568,7 @@ fn withModules(ctx: Ctx, run: string): string {
 }
 
 export fn install(ctx: Ctx): number {
-  const previous = lock.exists(ctx.opts.dir) ? lock.read(ctx.opts.dir) : lock.empty(ctx.root.catalog);
+  const previous = ctx.locked;
   if (ctx.opts.locked) {
     const problem = lock.check(ctx.root, previous);
     if (problem.length > 0) {
@@ -559,7 +577,7 @@ export fn install(ctx: Ctx): number {
     u.eline("     loki.lock is up to date with " + ctx.root.name);
     return 0;
   }
-  const fresh = lock.resolve(ctx.root, previous);
+  const fresh = registry.resolve(ctx.root, previous, false);
   const written = lock.write(ctx.opts.dir, fresh);
   if (written) {
     u.eline("     Wrote loki.lock: " + String(fresh.paths.length) + " path dependency(ies), "
@@ -597,13 +615,49 @@ fn withDeps(m: Manifest, deps: string[]): string {
   return text + "deps = " + renderArray(deps) + "\n";
 }
 
+export fn renderRequires(items: Req[]): string {
+  if (items.length === 0) { return "[]"; }
+  let out = "[";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) { out = out + ", "; }
+    out = out + "{ name = \"" + items[i].name + "\", version = \"" + items[i].version + "\" }";
+  }
+  return out + "]";
+}
+
+fn withRequires(m: Manifest, items: Req[]): string {
+  for (const entry of m.doc.entries) {
+    if (entry.key !== "require") { continue; }
+    const before = m.text.slice(0, entry.value.start);
+    const after = m.text.slice(entry.value.end);
+    return before + renderRequires(items) + after;
+  }
+  let text = m.text;
+  if (!u.endsWith(text, "\n")) { text = text + "\n"; }
+  return text + "require = " + renderRequires(items) + "\n";
+}
+
+fn registryAdd(ctx: Ctx, name: string): number {
+  for (const r of ctx.root.requires) {
+    if (r.name === name) { throw new Error("loki add: " + name + " is already required"); }
+  }
+  const cat = catalog.load(registry.catalogUrl(ctx.root));
+  const entry = catalog.pickLatest(cat, name);
+  const requires = ctx.root.requires.slice();
+  requires.push(mf.req(name, entry.version));
+  fs.writeFile(ctx.root.file, withRequires(ctx.root, requires));
+  const reread = mf.load(ctx.root.dir);
+  const fresh = registry.resolve(reread, ctx.locked, false);
+  lock.write(ctx.root.dir, fresh);
+  u.eline("     Added " + name + " " + entry.version + " from " + cat.source);
+  return 0;
+}
+
 export fn add(ctx: Ctx, arg: string): number {
   if (arg.length === 0) {
-    throw new Error("loki add needs a path dependency, for example `loki add ../geometry`");
+    throw new Error("loki add needs a registry package name or a path dependency, for example `loki add ansi` or `loki add ../geometry`");
   }
-  if (arg.indexOf("/") < 0) {
-    throw new Error("loki add: '" + arg + "' is not a path; this build resolves path dependencies only");
-  }
+  if (registry.isRegistryName(arg)) { return registryAdd(ctx, arg); }
   const target = u.abs(arg, ctx.root.dir);
   if (!mf.exists(target)) {
     throw new Error("loki add: no package.tdm in " + target);

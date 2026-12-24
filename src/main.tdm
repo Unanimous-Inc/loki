@@ -25,8 +25,8 @@ fn usage(): void {
   u.line("  script [name]    run a named script from package.tdm (no name lists them)");
   u.line("");
   u.line("Dependencies");
-  u.line("  install          write loki.lock from package.tdm");
-  u.line("  add <path>       add a path dependency and rewrite loki.lock");
+  u.line("  install          resolve requirements from the catalog and write loki.lock");
+  u.line("  add <name|path>  add a registry package or a path dependency and rewrite loki.lock");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
   u.line("  update           refresh loki.lock");
   u.line("  list             print the graph in loki.lock");
@@ -129,6 +129,16 @@ async fn main(): number {
   }
   if (command === "help") { usage(); return 0; }
 
+  if (command === "install") { return cmd.install(cmd.ctxLoose(opts)); }
+  if (command === "update") { return cmd.update(cmd.ctxLoose(opts)); }
+  if (command === "add") {
+    if (opts.words.length === 0) { usageError("loki add needs a package name or path"); }
+    return cmd.add(cmd.ctxLoose(opts), opts.words[0]);
+  }
+  if (command === "remove") {
+    if (opts.words.length === 0) { usageError("loki remove needs a name"); }
+    return cmd.remove(cmd.ctxLoose(opts), opts.words[0]);
+  }
   const ctx = cmd.ctxFor(opts);
   if (command === "build") { return await cmd.build(ctx); }
   if (command === "check") { return await cmd.check(ctx); }
@@ -137,16 +147,6 @@ async fn main(): number {
   if (command === "bench") { return await cmd.bench(ctx); }
   if (command === "list") { return cmd.list(ctx); }
   if (command === "verify") { return cmd.verify(ctx); }
-  if (command === "install") { return cmd.install(ctx); }
-  if (command === "update") { return cmd.update(ctx); }
-  if (command === "add") {
-    if (opts.words.length === 0) { usageError("loki add needs a path"); }
-    return cmd.add(ctx, opts.words[0]);
-  }
-  if (command === "remove") {
-    if (opts.words.length === 0) { usageError("loki remove needs a name"); }
-    return cmd.remove(ctx, opts.words[0]);
-  }
   if (command === "script") {
     return cmd.script(ctx, opts.words.length === 0 ? "" : opts.words[0]);
   }

@@ -5,6 +5,7 @@ import { parse, field, has, strOf, strList, show } from "../src/data.tdm";
 import * as mf from "../src/manifest.tdm";
 import * as lock from "../src/lock.tdm";
 import * as u from "../src/util.tdm";
+import * as catalog from "../src/catalog.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -110,4 +111,28 @@ assert(u.clean("./a/./b/../c") === "a/c");
 assert(u.secs(26) === "0.03");
 assert(u.secs(1157) === "1.16");
 
-println("data: " + String(40) + " assertions ok");
+
+// --- the catalog ----------------------------------------------------------
+
+const cat = catalog.parse(
+  "# packages\n"
+  + "ansi   0.1.0  https://x/ansi-0.1.0.tar.gz  " + "a".repeat(64) + "\n"
+  + "ansi   0.3.0  https://x/ansi-0.3.0.tar.gz  " + "b".repeat(64) + "\n"
+  + "ansi   1.0.0  https://x/ansi-1.0.0.tar.gz  " + "c".repeat(64) + "\n"
+  + "semver 0.1.0  https://x/semver-0.1.0.tar.gz " + "d".repeat(64) + "\n", "index.tdm");
+assert(cat.entries.length === 4, "four catalog entries");
+assert(catalog.pickLatest(cat, "ansi").version === "1.0.0");
+assert(catalog.pick(cat, "ansi", "0.1.0").version === "0.3.0", "same major, highest at or above floor");
+assert(catalog.pick(cat, "ansi", "0.3.0").version === "0.3.0");
+assert(catalog.pick(cat, "ansi", "1.0.0").version === "1.0.0");
+let missing = "";
+try { catalog.pick(cat, "nope", "0.0.0"); } catch (e) { missing = String(e); }
+assert(contains(missing, "nope is not in index.tdm"), missing);
+let high = "";
+try { catalog.pick(cat, "semver", "2.0.0"); } catch (e) { high = String(e); }
+assert(contains(high, "no version at or above 2.0.0"), high);
+let malformed = "";
+try { catalog.parse("ansi 0.1.0 https://x/a.tgz\n", "index.tdm"); } catch (e) { malformed = String(e); }
+assert(contains(malformed, "index.tdm:1:") && contains(malformed, "expected"), malformed);
+
+println("data: " + String(53) + " assertions ok");

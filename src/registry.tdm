@@ -1,0 +1,183 @@
+// Registry resolution and fetching: what `install`, `add`, `update` and
+// `remove` do beyond path dependencies.
+//
+// A requirement is resolved against the catalog the manifest names (or the
+// default catalog), the tarball is downloaded, its sha256 is checked before
+// anything is unpacked, and the unpacked tree is recorded in loki.lock so
+// `verify` can later recompute it without the network.
+
+import { Manifest, Req } from "./manifest.tdm";
+import { Lock, Locked } from "./lock.tdm";
+import * as mf from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import * as catalog from "./catalog.tdm";
+import * as u from "./util.tdm";
+
+export fn defaultCatalog(): string {
+  return "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm";
+}
+
+export fn catalogUrl(m: Manifest): string {
+  if (m.catalog.length > 0) { return m.catalog; }
+  return defaultCatalog();
+}
+
+fn unsafePath(entry: string): boolean {
+  if (entry.length === 0) { return false; }
+  if (entry[0] === "/") { return true; }
+  const parts = entry.split("/");
+  for (const part of parts) {
+    if (part === "..") { return true; }
+  }
+  return false;
+}
+
+// The tarball's path list must stay inside the directory it is unpacked into.
+fn checkListing(tarPath: string, name: string, rootDir: string): void {
+  const r = u.capture("tar", ["-tzf", tarPath], rootDir);
+  if (r.code !== 0) {
+    throw new Error("cannot read the tarball for " + name + ": " + r.err.trim());
+  }
+  for (const raw of r.out.split("\n")) {
+    const entry = raw.trim();
+    if (unsafePath(entry)) {
+      throw new Error("refusing to unpack " + name + ": the tarball names `" + entry + "`, outside the package directory");
+    }
+  }
+}
+
+// Downloads `url`, checks the bytes against `sha256` before writing anything
+// to `vendor/<name>`, unpacks them, and returns the unpacked tree's digest.
+export fn fetch(rootDir: string, name: string, url: string, sha256: string): string {
+  let res: any = null;
+  try {
+    res = http.get(url);
+  } catch (e) {
+    throw new Error("could not download " + name + " from " + url + ": " + String(e));
+  }
+  const status = Number(res.status);
+  if (status !== 200) {
+    throw new Error("could not download " + name + ": " + url + " answered HTTP " + String(status));
+  }
+  const body = String(res.body);
+  const want = sha256.toLowerCase();
+  const got = u.sha(body);
+  if (got !== want) {
+    throw new Error("checksum mismatch for " + name + ": catalog says " + want + ", downloaded bytes hash to "
+      + got + " — nothing was written to vendor/" + name);
+  }
+  const vendor = u.join(rootDir, "vendor");
+  fs.mkdir(vendor, { recursive: true });
+  const tarPath = u.join(vendor, ".download-" + name + ".tar.gz");
+  const staging = u.join(vendor, ".unpack-" + name);
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  fs.writeFile(tarPath, body);
+  try {
+    checkListing(tarPath, name, rootDir);
+    fs.mkdir(staging, { recursive: true });
+    const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], rootDir);
+    if (ex.code !== 0) {
+      throw new Error("could not unpack " + name + ": " + ex.err.trim());
+    }
+    if (!fs.exists(u.join(staging, "package.tdm"))) {
+      throw new Error("could not unpack " + name + ": the tarball has no package.tdm at its top level");
+    }
+    const dest = u.join(vendor, name);
+    if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+    fs.rename(staging, dest);
+  } catch (e) {
+    if (fs.exists(tarPath)) { fs.unlink(tarPath); }
+    if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+    throw e;
+  }
+  fs.unlink(tarPath);
+  return lock.treeDigest(u.join(vendor, name));
+}
+
+interface Want {
+  name: string;
+  floor: string;
+}
+
+fn replacePackage(out: Lock, item: Locked): void {
+  for (let i = 0; i < out.packages.length; i++) {
+    if (out.packages[i].name === item.name) { out.packages[i] = item; return; }
+  }
+  out.packages.push(item);
+}
+
+fn requireFrom(m: Manifest, floor: string): Want {
+  return { name: m.name, floor: floor };
+}
+
+// Resolves every `require` against the catalog, fetching what is missing from
+// `vendor/` and checking its checksum. With `refresh` true (the `update`
+// verb) every requirement is looked up again; otherwise a locked version that
+// still meets the floor is kept.
+export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
+  const url = catalogUrl(root);
+  const out = lock.empty(url);
+  for (let i = 0; i < root.deps.length; i++) {
+    const dir = root.depDirs[i];
+    const dep = mf.load(dir);
+    out.paths.push(lock.pathDep(dep.name, root.deps[i], dir));
+  }
+
+  let cat = catalog.parse("", url);
+  let catLoaded = false;
+  const queue: Want[] = [];
+  for (const r of root.requires) { const w: Want = { name: r.name, floor: r.version }; queue.push(w); }
+  let pos = 0;
+  while (pos < queue.length) {
+    const want = queue[pos];
+    pos = pos + 1;
+    if (lock.has(out, want.name)) {
+      const have = lock.find(out, want.name);
+      if (lock.satisfies(want.floor, have.version)) { continue; }
+      // A later requirement asks for a higher floor than the one resolved;
+      // resolve it again below.
+    }
+    const prevHas = lock.has(previous, want.name);
+    const prev = prevHas ? lock.find(previous, want.name) : lock.locked("", "", "", "", "", []);
+    let version = "";
+    let src = "";
+    let digest = "";
+    if (!refresh && prevHas && lock.satisfies(want.floor, prev.version)) {
+      version = prev.version;
+      src = prev.url;
+      digest = prev.sha256;
+    } else {
+      if (!catLoaded) { cat = catalog.load(url); catLoaded = true; }
+      const entry = catalog.pick(cat, want.name, want.floor);
+      version = entry.version;
+      src = entry.url;
+      digest = entry.sha256;
+    }
+    const vendored = u.join(root.dir, "vendor/" + want.name);
+    let tree = "";
+    const reusable = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase()
+      && fs.exists(u.join(vendored, "package.tdm")) && lock.treeDigest(vendored) === prev.tree;
+    if (reusable) {
+      tree = prev.tree;
+    } else {
+      tree = fetch(root.dir, want.name, src, digest);
+    }
+    const dep = mf.load(vendored);
+    const bare = lock.locked(want.name, version, src, digest.toLowerCase(), tree, dep.requires);
+    const item = lock.withBins(bare, dep.bins, dep.links);
+    replacePackage(out, item);
+    for (const r of dep.requires) {
+      let known = false;
+      for (const q of queue) {
+        if (q.name === r.name && q.floor === r.version) { known = true; break; }
+      }
+      if (!known) { const w2: Want = { name: r.name, floor: r.version }; queue.push(w2); }
+    }
+  }
+  return out;
+}
+
+export fn isRegistryName(arg: string): boolean {
+  return arg.length > 0 && arg.indexOf("/") < 0;
+}
+
