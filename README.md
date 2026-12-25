@@ -24,7 +24,9 @@ Dependency commands read and write the lockfile: `install`, `add <path>`,
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
-`--force` (rebuild even when current), `-v` (a unit's output when it succeeds).
+`--force` (rebuild even when current), `-v` (a unit's output when it succeeds),
+`--use-experimental-global-install` (install into `$LOKI_PREFIX` instead of the
+project).
 
 ## The manifest
 
@@ -176,17 +178,26 @@ guessed at. A consumer writes `import { connect } from "redis"`, or
 `"redis.tdm"`, or `"redis/src/sub.tdm"` for a subpath, never
 `"redis/src/main.tdm"`.
 
-`loki install` copies each package (the root, its path dependencies and every
-locked package) to `$LOKI_PREFIX/lib/<name>/`, which is where the loader reads
-`package.tdm` and follows its `entry`; `$LOKI_PREFIX` defaults to `~/.loki`.
-For a package that declares `bin`, each artefact is copied to
-`$LOKI_PREFIX/apps/<name>/` and symlinked into `$LOKI_PREFIX/bin/`: the first
-under the package's own name, any further one as `<package>-<file>` — and every
-name in `links` is symlinked to the first, so one binary answers to several
-names. `loki list` and `loki verify` print the entry
+Packages are **project-level**: a package is a `package.tdm` in its project,
+and `loki install` installs into that project and nowhere else. Each path
+dependency is copied to `<project>/vendor/<name>/` (a locked package is already
+there from the fetch), which is the `vendor/` directory the loader walks upward
+from the importer and reads `package.tdm` from, following its `entry`. For a
+package that declares `bin`, each artefact is copied to
+`<project>/.loki/apps/<name>/` and symlinked into `<project>/.loki/bin/`: the
+first under the package's own name, any further one as `<package>-<file>` — and
+every name in `links` is symlinked to the first, so one binary answers to
+several names. `loki list` and `loki verify` print the entry
 so you can see what a bare import resolves to, and `verify` fails when an
 installed entry or link is missing or points somewhere else. `loki remove`
 takes the module and every link back out, leaving no dangling name on `PATH`.
+
+A **global** install — modules under `$LOKI_PREFIX/lib/<name>/` and binaries
+under `$LOKI_PREFIX/apps/` and `$LOKI_PREFIX/bin/`, `$LOKI_PREFIX` defaulting to
+`~/.loki` — is experimental and happens only when
+`--use-experimental-global-install` is passed on `install`, `verify` or
+`remove`. Without the flag `LOKI_PREFIX` is not read and nothing is written
+outside the project.
 
 ## The catalog and the registry
 

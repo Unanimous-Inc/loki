@@ -229,10 +229,10 @@ else
 fi
 
 "$loki" install >/dev/null 2>&1
-if [ -f "$LOKI_PREFIX/lib/geometry/package.tdm" ] && [ -f "$LOKI_PREFIX/lib/geometry/src/lib.tdm" ]; then
-  ok "install puts a package where a bare import finds it"
+if [ -f vendor/geometry/package.tdm ] && [ -f vendor/geometry/src/lib.tdm ] && [ ! -e "$LOKI_PREFIX/lib/geometry" ]; then
+  ok "install puts a package inside the project at vendor/, never in the global prefix"
 else
-  bad "install left no module under lib/" "$(ls "$LOKI_PREFIX/lib" 2>&1)"
+  bad "install did not stay inside the project" "$(ls -d vendor/geometry "$LOKI_PREFIX/lib/geometry" 2>&1)"
 fi
 
 out=$("$loki" list 2>&1)
@@ -242,13 +242,50 @@ else
   bad "list did not show the entry" "$out"
 fi
 
-rm "$LOKI_PREFIX/lib/geometry/src/lib.tdm"
+rm vendor/geometry/src/lib.tdm
 out=$("$loki" verify 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "lib/geometry is not importable"; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
   ok "verify fails an installed package whose entry is gone"
 else
   bad "verify gave status $status for a module without its entry" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+if [ -f vendor/geometry/src/lib.tdm ]; then
+  ok "install restores the module it found incomplete"
+else
+  bad "install did not restore the module"
+fi
+
+# A global install is experimental and happens only when it is asked for by name.
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$LOKI_PREFIX/lib/geometry/package.tdm" ] && [ -f "$LOKI_PREFIX/lib/app/package.tdm" ]; then
+  ok "install --use-experimental-global-install writes the global prefix, root package included"
+else
+  bad "global install behind the flag gave status $status" "$out"
+fi
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" verify --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify --use-experimental-global-install checks the global prefix"
+else
+  bad "global verify gave status $status" "$out"
+fi
+rm vendor/geometry/src/lib.tdm
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
+  ok "verify without the flag stays on the project"
+else
+  bad "verify without the flag gave status $status" "$out"
+fi
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" verify --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "a broken project copy does not fail the global verify"
+else
+  bad "global verify followed the project copy (status $status)" "$out"
 fi
 "$loki" install >/dev/null 2>&1
 
@@ -305,37 +342,35 @@ fi
 
 # ------------------------------------------------------------------ bin/links
 
-prefix=$work/prefix
-mkdir -p "$prefix"
 (
   cd ../tool || exit 1
   "$loki" build >/dev/null 2>&1 || exit 1
-  LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1 || exit 1
+  "$loki" install >/dev/null 2>&1 || exit 1
 ) || bad "tool did not build and install"
 
-if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
-  ok "install puts both the bin and the link on PATH"
+if [ -L ../tool/.loki/bin/tool ] && [ -L ../tool/.loki/bin/tool-alt ] && [ ! -e "$LOKI_PREFIX/bin/tool" ]; then
+  ok "install puts both the bin and the link inside the project's .loki/bin"
 else
-  bad "install left no links" "$(ls -l "$prefix/bin" 2>&1)"
+  bad "install left no project links" "$(ls -l ../tool/.loki/bin "$LOKI_PREFIX/bin" 2>&1)"
 fi
 
-said=$(cd ../tool && "$prefix/bin/tool-alt" 2>&1)
+said=$(cd ../tool && ./.loki/bin/tool-alt 2>&1)
 if printf '%s' "$said" | grep -q "tool says hello"; then
-  ok "the link runs the installed binary"
+  ok "the project link runs the installed binary"
 else
   bad "the link did not run" "$said"
 fi
 
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+out=$(cd ../tool && "$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 0 ]; then
-  ok "verify accepts the installed links"
+  ok "verify accepts the project's installed links"
 else
   bad "verify refused fresh links (status $status)" "$out"
 fi
 
-rm "$prefix/bin/tool-alt"
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+rm ../tool/.loki/bin/tool-alt
+out=$(cd ../tool && "$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "bin/tool-alt is missing"; then
   ok "a missing link fails verify by name"
@@ -343,20 +378,45 @@ else
   bad "verify gave status $status for a missing link" "$out"
 fi
 
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install 2>&1)
-if [ -L "$prefix/bin/tool-alt" ]; then
+out=$(cd ../tool && "$loki" install 2>&1)
+if [ -L ../tool/.loki/bin/tool-alt ]; then
   ok "install restores the link it was missing"
 else
   bad "install did not restore the link" "$out"
 fi
 
-LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
-LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1
-LOKI_PREFIX="$prefix" "$loki" remove tool >/dev/null 2>&1
-if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
-  ok "remove leaves no dangling link behind"
+prefix=$work/prefix
+mkdir -p "$prefix"
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install --use-experimental-global-install 2>&1)
+if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
+  ok "the global prefix gets the links only behind --use-experimental-global-install"
 else
-  bad "remove left links behind" "$(ls -l "$prefix/bin" 2>&1)"
+  bad "global install behind the flag left no links" "$out"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify --use-experimental-global-install 2>&1)
+if [ "$?" -eq 0 ]; then
+  ok "global verify accepts the globally installed links"
+else
+  bad "global verify refused fresh links" "$out"
+fi
+
+LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" install --use-experimental-global-install >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" remove tool --use-experimental-global-install >/dev/null 2>&1
+if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
+  ok "remove behind the flag leaves no dangling global link behind"
+else
+  bad "remove left global links behind" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
+"$loki" add ../tool >/dev/null 2>&1
+"$loki" install >/dev/null 2>&1
+"$loki" remove tool >/dev/null 2>&1
+if [ ! -e .loki/bin/tool ] && [ ! -L .loki/bin/tool ] && [ ! -L .loki/bin/tool-alt ] && [ ! -d .loki/apps/tool ] && [ ! -d vendor/tool ]; then
+  ok "remove takes the project's installed links and module back out"
+else
+  bad "remove left project links behind" "$(ls -l .loki/bin vendor 2>&1)"
 fi
 
 # ------------------------------------------------------- the registry: add/install
