@@ -68,6 +68,7 @@ number:
 | `require` | no | `{ name, version }[]` | locked requirements, matched against `loki.lock` |
 | `compiler` | no | string | the compiler version the package expects |
 | `catalog` | no | string | the catalog the lock records |
+| `source` | no | string | the GitHub repository that owns the package name, as `"owner/repo"`; `loki publish` requires it |
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
 | `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
@@ -127,6 +128,11 @@ summary line with what was rebuilt and what was reused.
 The first unit of a parallel build runs alone: the compiler caches the runtime
 it links against in one directory shared by every process, and two processes
 that start on a cold cache write the same files at the same time.
+
+`source` is the publisher's ownership claim: a GitHub `owner/repo` slug naming
+the repository the package's source lives in. `loki publish` reads it and the
+catalog's CI checks the pull request author against it; an ordinary build only
+checks the shape.
 
 ## The lockfile
 

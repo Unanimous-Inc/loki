@@ -89,6 +89,18 @@ const reread = parse(text, "loki.lock");
 assert(field(reread.root, "package").items.length === 2);
 assert(lock.render(lock.empty(""))[0] === "l");
 
+// --- source slugs ---------------------------------------------------------
+
+assert(mf.splitSource("Unanimous-Inc/packages").length === 2);
+assert(mf.splitSource("Unanimous-Inc/packages")[1] === "packages");
+assert(mf.splitSource("octo.cat/my_repo-1").length === 2);
+assert(mf.splitSource("").length === 0);
+assert(mf.splitSource("no-slash").length === 0);
+assert(mf.splitSource("a/b/c").length === 0);
+assert(mf.splitSource("a/").length === 0);
+assert(mf.splitSource("/b").length === 0);
+assert(mf.splitSource("owner/repo?x=1").length === 0);
+
 // --- versions -------------------------------------------------------------
 
 assert(mf.compareVersions("1.2.0", "1.2.0") === 0);
