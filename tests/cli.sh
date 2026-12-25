@@ -536,6 +536,137 @@ else
 fi
 
 
+# -------------------------------------------------------------------- publish
+
+mkdir -p "$work/pub/src" "$work/pub/tests"
+printf 'name = "pub"\nentry = "src/lib.tdm"\nsource = "octocat/pub"\ndeps = []\n' > "$work/pub/package.tdm"
+printf 'export fn pub(): number { return 1; }\n' > "$work/pub/src/lib.tdm"
+printf 'assert(1 === 1);\n' > "$work/pub/tests/one.tdm"
+
+out=$(cd "$work/pub" && "$loki" publish 0.2.0 --dry-run 2>&1)
+status=$?
+tarfile=$(printf '%s\n' "$out" | sed -n 's/^ *tarball  //p')
+said=$(printf '%s\n' "$out" | sed -n 's/^ *sha256   //p')
+actual=""
+if [ -n "$tarfile" ] && [ -f "$tarfile" ]; then actual=$(sha256sum "$tarfile" | cut -d' ' -f1); fi
+if [ "$status" -eq 0 ] && [ -n "$said" ] && [ "$said" = "$actual" ]; then
+  ok "publish --dry-run states the sha256 of the tarball it built"
+else
+  bad "publish --dry-run gave status $status, said '$said', file '$actual'" "$out"
+fi
+if printf '%s' "$out" | grep -q "pub 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/pub-0.2.0.tar.gz $actual"; then
+  ok "publish --dry-run prints the index line with the hash filled in"
+else
+  bad "publish --dry-run printed no index line" "$out"
+fi
+if [ -n "$tarfile" ] && tar -tzf "$tarfile" | grep -qx 'package.tdm' && tar -tzf "$tarfile" | grep -qx 'src/lib.tdm'; then
+  ok "publish --dry-run tarball has package.tdm and src/ at the top level"
+else
+  bad "publish --dry-run tarball layout" "$(tar -tzf "$tarfile" 2>&1)"
+fi
+if [ -n "$tarfile" ]; then rm -rf "$(dirname "$tarfile")"; fi
+
+mkdir -p "$work/ghbin" "$work/ghinputs"
+cat > "$work/ghbin/gh" <<'GH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+last=""
+for a in "$@"; do
+  if [ "$last" = "--input" ]; then cp "$a" "$GH_INPUTS/input-$(wc -l < "$GH_LOG").json"; fi
+  last="$a"
+done
+if [ "$1" = "auth" ]; then exit 0; fi
+if [ "$1" = "repo" ]; then printf '%s\n' "$2 ok"; exit 0; fi
+if [ "$1" = "api" ]; then
+  shift
+  case "$1" in
+    user) printf 'octocat\n'; exit 0 ;;
+    repos/octocat/packages) exit 0 ;;
+    repos/octocat/packages/contents/index.tdm*) cat "$GH_INDEX"; exit 0 ;;
+    repos/octocat/packages/contents/claims.tdm*) cat "$GH_CLAIMS"; exit 0 ;;
+    repos/octocat/packages/git/ref/heads/main) printf 'basesha\n'; exit 0 ;;
+    repos/octocat/packages/git/commits/basesha) printf 'basetree\n'; exit 0 ;;
+    repos/octocat/packages/git/blobs) printf 'blob%06d\n' "$(wc -l < "$GH_LOG")"; exit 0 ;;
+    repos/octocat/packages/git/trees) printf 'treesha\n'; exit 0 ;;
+    repos/octocat/packages/git/commits) printf 'commitsha\n'; exit 0 ;;
+    repos/octocat/packages/git/refs) printf 'refs/heads/ok\n'; exit 0 ;;
+    repos/Unanimous-Inc/packages/pulls) printf 'https://github.com/Unanimous-Inc/packages/pull/7\n'; exit 0 ;;
+  esac
+fi
+printf 'stub gh: unexpected %s\n' "$*" >&2
+exit 1
+GH
+chmod +x "$work/ghbin/gh"
+export GH_LOG="$work/gh.log" GH_INPUTS="$work/ghinputs"
+export GH_INDEX="$work/gh-index.tdm" GH_CLAIMS="$work/gh-claims.tdm"
+printf '# index\n' > "$GH_INDEX"
+printf '# claims\n' > "$GH_CLAIMS"
+: > "$GH_LOG"
+
+out=$(cd "$work/pub" && PATH="$work/ghbin:$PATH" "$loki" publish 0.2.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'pull/7' \
+   && grep -q 'repos/Unanimous-Inc/packages/pulls' "$GH_LOG" \
+   && grep -q 'head=octocat:publish/pub-0.2.0' "$GH_LOG"; then
+  ok "publish opens the catalog pull request from a branch of the fork"
+else
+  bad "publish with a stub gh gave status $status" "$out; $(cat "$GH_LOG")"
+fi
+i=0
+for b64 in $(grep 'git/blobs' "$GH_LOG" | sed 's/.*content=//; s/ -q .*//'); do
+  i=$((i + 1))
+  printf '%s' "$b64" | base64 -d > "$work/blob$i" 2>/dev/null
+done
+if grep -q '^pub 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/pub-0.2.0.tar.gz [0-9a-f]\{64\}$' "$work/blob2" 2>/dev/null; then
+  ok "publish puts the index line with the hash in the commit"
+else
+  bad "publish wrote no index line" "$(cat "$work/blob2" 2>/dev/null)"
+fi
+if grep -q '^pub octocat/pub$' "$work/blob3" 2>/dev/null; then
+  ok "publish claims a new name in claims.tdm"
+else
+  bad "publish wrote no claim line" "$(cat "$work/blob3" 2>/dev/null)"
+fi
+if grep -q 'dist/pub-0.2.0.tar.gz' "$work"/ghinputs/*.json 2>/dev/null; then
+  ok "publish adds the tarball to the commit tree"
+else
+  bad "publish tree names no dist file" "$(cat "$work"/ghinputs/*.json 2>/dev/null)"
+fi
+
+mkdir -p "$work/hello/src"
+printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "someone/else"\ndeps = []\n' > "$work/hello/package.tdm"
+printf 'export fn hi(): string { return "hi"; }\n' > "$work/hello/src/lib.tdm"
+printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
+printf '# index\n' > "$GH_INDEX"
+out=$(cd "$work/hello" && PATH="$work/ghbin:$PATH" "$loki" publish 0.1.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'owned by octocat/hello'; then
+  ok "publish refuses a name claimed by another repository"
+else
+  bad "publish claim conflict gave status $status" "$out"
+fi
+
+printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "octocat/hello"\ndeps = []\n' > "$work/hello/package.tdm"
+printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
+printf '# index\nhello 0.1.0 https://x/hello-0.1.0.tar.gz 0000000000000000000000000000000000000000000000000000000000000000\n' > "$GH_INDEX"
+out=$(cd "$work/hello" && PATH="$work/ghbin:$PATH" "$loki" publish 0.1.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'already published'; then
+  ok "publish refuses a version that is already in the index"
+else
+  bad "publish duplicate version gave status $status" "$out"
+fi
+
+printf 'name = "nosrc"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/hello/package.tdm"
+out=$(cd "$work/hello" && "$loki" publish 0.1.0 --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'declares no source'; then
+  ok "publish refuses a manifest with no source"
+else
+  bad "publish without source gave status $status" "$out"
+fi
+
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
