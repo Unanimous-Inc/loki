@@ -24,6 +24,7 @@ export interface Options {
   force: boolean;
   verbose: boolean;
   compiler: string;
+  globalInstall: boolean;
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -349,15 +350,42 @@ export fn verify(ctx: Ctx): number {
   return 0;
 }
 
-// ---- installed binaries: `bin` and `links` ---------------------------------
+// ---- where an install lands -------------------------------------------------
 
-export fn prefixDir(): string {
+// Packages are project-level: `loki install` puts modules in the project's own
+// `vendor/<name>/`, where the compiler already looks for a bare import, and any
+// `bin` artefacts under `<project>/.loki/`. A global install into $LOKI_PREFIX
+// (default ~/.loki) is experimental and happens only behind
+// --use-experimental-global-install.
+export interface InstallRoot {
+  binRoot: string;  // apps/ and bin/ live here
+  libRoot: string;  // <libRoot>/<name>/ is the module a bare import resolves
+  label: string;    // the path word used in messages: "vendor" or "lib"
+  project: boolean;
+}
+
+export fn globalPrefixDir(): string {
   const env = os.getenv("LOKI_PREFIX");
   if (env !== undefined && env.length > 0) { return u.clean(env); }
   const home = os.getenv("HOME");
   if (home !== undefined && home.length > 0) { return u.join(home, ".loki"); }
   throw new Error("no install prefix: set LOKI_PREFIX or HOME");
 }
+
+export fn installRoot(ctx: Ctx): InstallRoot {
+  if (ctx.opts.globalInstall) {
+    const prefix = globalPrefixDir();
+    return { binRoot: prefix, libRoot: u.join(prefix, "lib"), label: "lib", project: false };
+  }
+  return {
+    binRoot: u.join(ctx.root.dir, ".loki"),
+    libRoot: u.join(ctx.root.dir, "vendor"),
+    label: "vendor",
+    project: true,
+  };
+}
+
+// ---- installed binaries: `bin` and `links` ---------------------------------
 
 // The first `bin` is installed under the package's own name, any further one as
 // `<pkg>-<file>`; each `links` name points at the first -- the multicall shape,
@@ -450,7 +478,7 @@ export fn badLink(prefix: string, pkg: string, bins: string[], links: string[]):
 // Every package that declares binaries: the root, its path dependencies and
 // whatever came out of the lock.
 fn withBins(ctx: Ctx, run: string): string {
-  const prefix = prefixDir();
+  const prefix = installRoot(ctx).binRoot;
   const root = ctx.root;
   if (root.bins.length > 0) {
     if (run === "install") { installOne(prefix, root.name, root.dir, root.bins, root.links); }
@@ -481,14 +509,14 @@ fn withBins(ctx: Ctx, run: string): string {
   return "";
 }
 
-// ---- installed modules: `lib/<name>/` so a bare import resolves ------------
+// ---- installed modules: `<libRoot>/<name>/` so a bare import resolves ------
 
 fn copyTree(from: string, to: string): void {
   fs.mkdir(to, { recursive: true });
   const listing = fs.readdir(from, { withTypes: true });
   for (let i = 0; i < listing.names.length; i++) {
     const name = listing.names[i];
-    if (name === "build" || name === ".git") { continue; }
+    if (name === "build" || name === ".git" || name === ".loki" || name === "vendor") { continue; }
     const src = from + "/" + name;
     const dest = to + "/" + name;
     let isDir = listing.types[i] === "dir";
@@ -502,44 +530,49 @@ fn copyTree(from: string, to: string): void {
 }
 
 // A package a bare `import "<name>"` can find: the loader reads
-// `<prefix>/lib/<name>/package.tdm` and follows its `entry`.
-export fn installModule(prefix: string, m: mf.Manifest): void {
-  const dest = u.join(prefix, "lib/" + m.name);
+// `<libRoot>/<name>/package.tdm` and follows its `entry`. A package already
+// sitting there -- a fetched registry tree in the project's `vendor/` -- is
+// left alone rather than copied onto itself.
+export fn installModule(root: InstallRoot, m: mf.Manifest): void {
+  const dest = u.join(root.libRoot, m.name);
+  if (u.clean(u.abs(m.dir, root.libRoot)) === u.clean(dest)) { return; }
   if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
   copyTree(m.dir, dest);
 }
 
-export fn uninstallModule(prefix: string, name: string): void {
-  const dest = u.join(prefix, "lib/" + name);
+export fn uninstallModule(root: InstallRoot, name: string): void {
+  const dest = u.join(root.libRoot, name);
   if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
 }
 
 // "" when the module resolves or is not installed at all, else the reason a
 // bare import of it would fail.
-export fn badModule(prefix: string, name: string): string {
-  const dest = u.join(prefix, "lib/" + name);
+export fn badModule(root: InstallRoot, name: string): string {
+  const dest = u.join(root.libRoot, name);
   if (!fs.exists(dest)) { return ""; }
   try {
     const installed = mf.load(dest);
     if (!fs.exists(u.join(dest, installed.entry))) {
-      return "lib/" + name + "/" + installed.entry + " is missing, so a bare import of " + name + " will not resolve";
+      return root.label + "/" + name + "/" + installed.entry + " is missing, so a bare import of " + name + " will not resolve";
     }
   } catch (e) {
-    return "lib/" + name + " is not importable: " + String(e);
+    return root.label + "/" + name + " is not importable: " + String(e);
   }
   return "";
 }
 
 fn withModules(ctx: Ctx, run: string): string {
-  const prefix = prefixDir();
+  const root = installRoot(ctx);
   const seen: string[] = [];
-  if (run === "install") { installModule(prefix, ctx.root); }
+  // Project-level install does not copy the project into its own vendor/: the
+  // project's files are already where a bare import of it resolves.
+  if (run === "install" && !root.project) { installModule(root, ctx.root); }
   seen.push(ctx.root.name);
   for (const dir of ctx.root.depDirs) {
     const dep = mf.load(dir);
-    if (run === "install") { installModule(prefix, dep); }
+    if (run === "install") { installModule(root, dep); }
     if (run === "verify") {
-      const problem = badModule(prefix, dep.name);
+      const problem = badModule(root, dep.name);
       if (problem.length > 0) { return problem; }
     }
     seen.push(dep.name);
@@ -553,15 +586,15 @@ fn withModules(ctx: Ctx, run: string): string {
       if (!fs.exists(u.join(dir, "package.tdm"))) {
         throw new Error("cannot install " + p.name + ": vendor/" + p.name + " has no package.tdm");
       }
-      installModule(prefix, mf.load(dir));
+      installModule(root, mf.load(dir));
     }
     if (run === "verify") {
-      const problem = badModule(prefix, p.name);
+      const problem = badModule(root, p.name);
       if (problem.length > 0) { return problem; }
     }
   }
-  if (run === "verify") {
-    const problem = badModule(prefix, ctx.root.name);
+  if (run === "verify" && !root.project) {
+    const problem = badModule(root, ctx.root.name);
     if (problem.length > 0) { return problem; }
   }
   return "";
@@ -701,14 +734,14 @@ export fn remove(ctx: Ctx, name: string): number {
     for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
       const dep = mf.load(ctx.root.depDirs[i]);
       if (dep.name === name) {
-        uninstallOne(prefixDir(), name, dep.bins, dep.links);
-        uninstallModule(prefixDir(), name);
+        uninstallOne(installRoot(ctx).binRoot, name, dep.bins, dep.links);
+        uninstallModule(installRoot(ctx), name);
       }
     }
     for (const p of ctx.locked.packages) {
       if (p.name === name) {
-        uninstallOne(prefixDir(), name, p.bins, p.links);
-        uninstallModule(prefixDir(), name);
+        uninstallOne(installRoot(ctx).binRoot, name, p.bins, p.links);
+        uninstallModule(installRoot(ctx), name);
       }
     }
     fs.writeFile(ctx.root.file, withRequires(ctx.root, keepReq));
@@ -723,14 +756,14 @@ export fn remove(ctx: Ctx, name: string): number {
   for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
     const dep = mf.load(ctx.root.depDirs[i]);
     if (dep.name === name) {
-      uninstallOne(prefixDir(), name, dep.bins, dep.links);
-      uninstallModule(prefixDir(), name);
+      uninstallOne(installRoot(ctx).binRoot, name, dep.bins, dep.links);
+      uninstallModule(installRoot(ctx), name);
     }
   }
   for (const p of ctx.locked.packages) {
     if (p.name === name) {
-      uninstallOne(prefixDir(), name, p.bins, p.links);
-      uninstallModule(prefixDir(), name);
+      uninstallOne(installRoot(ctx).binRoot, name, p.bins, p.links);
+      uninstallModule(installRoot(ctx), name);
     }
   }
   fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));

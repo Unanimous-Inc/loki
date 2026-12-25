@@ -37,6 +37,8 @@ fn usage(): void {
   u.line("  --target <name>   build one target");
   u.line("  -j, --jobs <n>    units to build at once (default: one per core)");
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
+  u.line("  --use-experimental-global-install");
+  u.line("                    install into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("  --force           rebuild every unit even when its fingerprint matches");
   u.line("  -v, --verbose     print a unit's output when it succeeds too");
   u.line("  -h, --help        this message");
@@ -57,6 +59,7 @@ fn defaults(): cmd.Options {
     force: false,
     verbose: false,
     compiler: "tandem",
+    globalInstall: false,
     rest: [],
     words: [],
   };
@@ -97,6 +100,7 @@ async fn main(): number {
     if (word === "-v" || word === "--verbose") { opts.verbose = true; continue; }
     if (word === "--locked") { opts.locked = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
+    if (word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
       if (i >= words.length) { usageError(word + " needs a number"); }
       opts.jobs = number(word, words[i]);
