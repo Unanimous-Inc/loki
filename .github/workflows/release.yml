@@ -218,5 +218,5 @@ jobs:
           NOTES
           )" \
             "${args[@]}" \
-            dist/loki-${VERSION}-linux-x86_64.tar.gz \
+            "dist/loki-${VERSION}-linux-x86_64.tar.gz" \
             dist/SHA256SUMS
