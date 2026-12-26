@@ -2,14 +2,21 @@
 # only because a loki needs a loki to bootstrap with.
 TANDEM ?= tandem
 LOKI   := bin/loki
-SRCS   := $(wildcard src/*.tdm)
+SRCS   := $(filter-out src/stamp.tdm,$(wildcard src/*.tdm))
+BUILD  := $(shell git rev-parse HEAD 2>/dev/null || echo dev)
+STAMP  := src/stamp.tdm
 FIXTURES := $(shell find examples/workspace -name '*.tdm' -o -name 'package.tdm')
 
-.PHONY: all test unit cli clean
+.PHONY: all test unit cli clean FORCE
 
 all: $(LOKI)
 
-$(LOKI): $(SRCS) package.tdm
+$(STAMP): FORCE
+	@mkdir -p src
+	@printf 'export const BUILD = "%s";\n' "$(BUILD)" > $(STAMP).tmp
+	@if cmp -s $(STAMP).tmp $(STAMP) 2>/dev/null; then rm -f $(STAMP).tmp; else mv $(STAMP).tmp $(STAMP); fi
+
+$(LOKI): $(SRCS) package.tdm $(STAMP)
 	@mkdir -p bin
 	$(TANDEM) build src/main.tdm -o $(LOKI)
 
@@ -25,5 +32,5 @@ tests/cli.sh: $(FIXTURES)
 test: unit cli
 
 clean:
-	rm -rf bin build
+	rm -rf bin build $(STAMP)
 	rm -rf examples/workspace/app/build

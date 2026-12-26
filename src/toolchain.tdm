@@ -1,0 +1,504 @@
+// The Tandem version manager: install, list, use, default and uninstall
+// Tandem releases, plus the compiler selection every build command makes.
+//
+// Loki itself is rolling and has no versions; Tandem keeps its releases, so a
+// project can pin one in `.tandem-version` or a person can set a default. Every
+// Tandem release installs, but loki can only build with one it supports -- the
+// floor is TANDEM_MIN below and `loki --version` states it.
+
+import * as u from "./util.tdm";
+
+export const TANDEM_MIN = "4.12.0";
+
+export interface Picked {
+  bin: string;
+  version: string;
+  source: string;
+}
+
+fn home(): string {
+  const env = os.getenv("LOKI_HOME");
+  if (env !== undefined && env.length > 0) { return u.clean(env); }
+  const h = os.getenv("HOME");
+  if (h !== undefined && h.length > 0) { return u.join(h, ".loki"); }
+  throw new Error("no loki home: set LOKI_HOME or HOME");
+}
+
+export fn tandemDir(): string {
+  return u.join(home(), "tandem");
+}
+
+fn defaultPath(): string {
+  return u.join(tandemDir(), "default");
+}
+
+fn site(): string {
+  const env = os.getenv("LOKI_TANDEM_SITE");
+  if (env !== undefined && env.length > 0) {
+    let s = env;
+    while (s.length > 1 && s[s.length - 1] === "/") { s = s.slice(0, s.length - 1); }
+    return s;
+  }
+  return "https://github.com/Unanimous-Inc/tandem/releases/download";
+}
+
+fn latestApi(): string {
+  const env = os.getenv("LOKI_TANDEM_API");
+  if (env !== undefined && env.length > 0) { return env; }
+  return "https://api.github.com/repos/Unanimous-Inc/tandem/releases/latest";
+}
+
+// ---------------------------------------------------------------- versions
+
+export fn normalizeVersion(text: string): string {
+  let v = text.trim();
+  if (v.length > 0 && v[0] === "v") { v = v.slice(1); }
+  const parts = v.split("-");
+  const nums = parts[0].split(".");
+  if (nums.length !== 3) {
+    throw new Error("'" + text + "' is not a Tandem version (expected X.Y.Z, like 4.13.0)");
+  }
+  for (const n of nums) {
+    if (n.length === 0) {
+      throw new Error("'" + text + "' is not a Tandem version (expected X.Y.Z, like 4.13.0)");
+    }
+    for (let i = 0; i < n.length; i++) {
+      const c = n[i];
+      if (c < "0" || c > "9") {
+        throw new Error("'" + text + "' is not a Tandem version (expected X.Y.Z, like 4.13.0)");
+      }
+    }
+  }
+  if (parts.length > 1 && parts[1].length === 0) {
+    throw new Error("'" + text + "' is not a Tandem version (expected X.Y.Z, like 4.13.0)");
+  }
+  return v;
+}
+
+// Numeric part only, for the supported floor: 4.12.0-SNAPSHOT-1 counts as 4.12.0.
+fn triple(v: string): number[] {
+  const clean = v.split("-")[0];
+  const parts = clean.split(".");
+  const out: number[] = [0, 0, 0];
+  for (let i = 0; i < 3 && i < parts.length; i++) {
+    const n = Number(parts[i]);
+    if (!Number.isInteger(n)) { return [0, 0, 0]; }
+    out[i] = n;
+  }
+  return out;
+}
+
+export fn compare(a: string, b: string): number {
+  const x = triple(a);
+  const y = triple(b);
+  for (let i = 0; i < 3; i++) {
+    if (x[i] < y[i]) { return -1; }
+    if (x[i] > y[i]) { return 1; }
+  }
+  return 0;
+}
+
+export fn supported(version: string): boolean {
+  return compare(version, TANDEM_MIN) >= 0;
+}
+
+fn target(): string {
+  const platform = os.platform;
+  const arch = os.arch;
+  if (platform === "linux" && arch === "x64") { return "linux-x86_64"; }
+  if (platform === "darwin" && arch === "arm64") { return "macos-arm64"; }
+  if (platform === "darwin" && arch === "x64") { return "macos-x86_64"; }
+  throw new Error("there is no Tandem build for " + platform + " " + arch
+    + ": Tandem ships Linux x86-64, macOS arm64 and macOS x86-64");
+}
+
+fn probe(bin: string): string {
+  const r = u.capture(bin, ["--version"], process.cwd());
+  if (r.code !== 0) { return ""; }
+  const tokens = r.out.trim().split(" ");
+  for (const t of tokens) {
+    if (t.length > 0 && t[0] >= "0" && t[0] <= "9" && t.indexOf(".") > 0) {
+      try { return normalizeVersion(t); } catch (e) { return ""; }
+    }
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------- installed
+
+fn isVersionName(name: string): boolean {
+  try {
+    const v = normalizeVersion(name);
+    return v === name;
+  } catch (e) {
+    return false;
+  }
+}
+
+export fn installed(): string[] {
+  const root = tandemDir();
+  if (!fs.exists(root)) { return []; }
+  const out: string[] = [];
+  const listing = fs.readdir(root, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (!isVersionName(name)) { continue; }
+    if (listing.types[i] !== "dir") { continue; }
+    out.push(name);
+  }
+  for (let i = 1; i < out.length; i++) {
+    const item = out[i];
+    let j = i - 1;
+    while (j >= 0 && compare(out[j], item) > 0) { out[j + 1] = out[j]; j = j - 1; }
+    out[j + 1] = item;
+  }
+  return out;
+}
+
+export fn binaryFor(version: string): string {
+  const dir = u.join(tandemDir(), version);
+  const launcher = u.join(dir, "bin/tandem");
+  if (fs.exists(launcher)) { return launcher; }
+  const plain = u.join(dir, "tandem");
+  if (fs.exists(plain)) { return plain; }
+  return "";
+}
+
+export fn defaultVersion(): string {
+  const path = defaultPath();
+  if (!fs.exists(path)) { return ""; }
+  const text = fs.readFile(path).trim();
+  if (text.length === 0) { return ""; }
+  try { return normalizeVersion(text); } catch (e) { return ""; }
+}
+
+export fn findProjectFile(dir: string): string {
+  let cur = u.abs(dir, process.cwd());
+  while (true) {
+    const candidate = u.join(cur, ".tandem-version");
+    if (fs.exists(candidate)) { return candidate; }
+    if (cur === "/" || cur === ".") { return ""; }
+    const parent = u.dir(cur);
+    if (parent === cur) { return ""; }
+    cur = parent;
+  }
+  return "";
+}
+
+export fn projectVersion(dir: string): string {
+  const file = findProjectFile(dir);
+  if (file.length === 0) { return ""; }
+  const text = fs.readFile(file).trim();
+  if (text.length === 0) { return ""; }
+  try { return normalizeVersion(text); } catch (e) { return ""; }
+}
+
+// Which compiler the build commands use: TANDEM env, then the project file,
+// then the default, then `tandem` on PATH.
+export fn resolve(dir: string): Picked {
+  const env = os.getenv("TANDEM");
+  if (env !== undefined && env.length > 0) {
+    return { bin: env, version: probe(env), source: "TANDEM" };
+  }
+  const file = findProjectFile(dir);
+  if (file.length > 0) {
+    const v = projectVersion(dir);
+    if (v.length === 0) {
+      throw new Error(file + " does not name a Tandem version; write one, like 4.13.0");
+    }
+    const bin = binaryFor(v);
+    if (bin.length === 0) {
+      throw new Error(file + " names tandem " + v + ", which is not installed; run `loki tandem install " + v + "`");
+    }
+    return { bin: bin, version: v, source: "project " + file };
+  }
+  const def = defaultVersion();
+  if (def.length > 0) {
+    const bin = binaryFor(def);
+    if (bin.length === 0) {
+      throw new Error("the default tandem " + def + " is not installed; run `loki tandem install " + def + "` or `loki tandem default <installed version>`");
+    }
+    return { bin: bin, version: def, source: "default" };
+  }
+  return { bin: "tandem", version: probe("tandem"), source: "PATH" };
+}
+
+export fn requireSupported(version: string): void {
+  if (version.length === 0) { return; }
+  if (supported(version)) { return; }
+  throw new Error("selected tandem " + version + " is older than the " + TANDEM_MIN
+    + " that this loki supports: releases before " + TANDEM_MIN
+    + " predate the manifest keys and bare imports loki needs. Install a newer one with `loki tandem install latest` and select it with `loki tandem use <version>`.");
+}
+
+// ---------------------------------------------------------------- downloading
+
+fn getText(url: string, what: string): string {
+  let res: any = null;
+  try {
+    res = http.get(url);
+  } catch (e) {
+    throw new Error("could not download " + what + " from " + url + ": " + String(e));
+  }
+  const status = Number(res.status);
+  if (status !== 200) {
+    throw new Error("could not download " + what + ": " + url + " answered HTTP " + String(status));
+  }
+  return String(res.body);
+}
+
+fn hashFor(sums: string, asset: string): string {
+  for (const raw of sums.split("\n")) {
+    const line = raw.trim();
+    if (line.length === 0) { continue; }
+    let hash = "";
+    let name = "";
+    let stage = 0;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (stage === 0) {
+        if (c === " " || c === "\t") { stage = 1; continue; }
+        hash = hash + c;
+      } else if (stage === 1) {
+        if (c === " " || c === "\t") { continue; }
+        stage = 2;
+        name = c;
+      } else {
+        name = name + c;
+      }
+    }
+    while (name.length > 0 && name[0] === "*") { name = name.slice(1); }
+    while (name.length > 1 && name[0] === "." && name[1] === "/") { name = name.slice(2); }
+    if (name === asset) { return hash.toLowerCase(); }
+  }
+  return "";
+}
+
+fn unsafePath(entry: string): boolean {
+  if (entry.length === 0) { return false; }
+  if (entry[0] === "/") { return true; }
+  for (const part of entry.split("/")) {
+    if (part === "..") { return true; }
+  }
+  return false;
+}
+
+fn checkListing(tarPath: string, label: string, cwd: string): void {
+  const r = u.capture("tar", ["-tzf", tarPath], cwd);
+  if (r.code !== 0) {
+    throw new Error("cannot read the tarball for " + label + ": " + r.err.trim());
+  }
+  for (const raw of r.out.split("\n")) {
+    const entry = raw.trim();
+    if (unsafePath(entry)) {
+      throw new Error("refusing to unpack " + label + ": the tarball names `" + entry + "`, outside its directory");
+    }
+  }
+}
+
+fn afterKey(body: string, key: string): string {
+  const at = body.indexOf("\"" + key + "\"");
+  if (at < 0) { return ""; }
+  let i = at + key.length + 2;
+  while (i < body.length && body[i] !== ":") { i = i + 1; }
+  while (i < body.length && body[i] !== "\"") { i = i + 1; }
+  if (i >= body.length) { return ""; }
+  i = i + 1;
+  let out = "";
+  while (i < body.length && body[i] !== "\"") { out = out + body[i]; i = i + 1; }
+  return out;
+}
+
+fn latestVersion(): string {
+  const body = getText(latestApi(), "the latest Tandem release");
+  const tag = afterKey(body, "tag_name");
+  if (tag.length === 0) {
+    throw new Error("could not read the latest Tandem release from " + latestApi());
+  }
+  return normalizeVersion(tag);
+}
+
+fn install(versionArg: string): number {
+  let version = "";
+  if (versionArg.length === 0 || versionArg === "latest") {
+    version = latestVersion();
+  } else {
+    version = normalizeVersion(versionArg);
+  }
+  const dest = u.join(tandemDir(), version);
+  if (fs.exists(dest)) {
+    u.line("tandem " + version + " is already installed in " + dest);
+    return 0;
+  }
+  const asset = "tandem-" + version + "-" + target() + ".tar.gz";
+  const base = site() + "/v" + version;
+  const sums = getText(base + "/SHA256SUMS", "SHA256SUMS");
+  const want = hashFor(sums, asset);
+  if (want.length === 0) {
+    throw new Error("SHA256SUMS for tandem " + version + " has no line for " + asset + "; refusing to install unverified bytes");
+  }
+  const body = getText(base + "/" + asset, asset);
+  const got = u.sha(body);
+  if (got !== want) {
+    throw new Error("checksum mismatch for tandem " + version + ": SHA256SUMS says " + want
+      + ", the downloaded bytes hash to " + got + " — nothing was installed");
+  }
+  fs.mkdir(tandemDir(), { recursive: true });
+  const staging = u.join(tandemDir(), ".install-" + version + "-" + String(process.pid));
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  fs.mkdir(staging, { recursive: true });
+  const tarPath = u.join(tandemDir(), ".download-" + version + ".tar.gz");
+  fs.writeFile(tarPath, body);
+  try {
+    checkListing(tarPath, "tandem " + version, tandemDir());
+    const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], tandemDir());
+    if (ex.code !== 0) {
+      throw new Error("could not unpack tandem " + version + ": " + ex.err.trim());
+    }
+    if (!fs.exists(u.join(staging, "runtime"))) {
+      throw new Error("the tandem " + version + " archive holds no runtime/ directory; it cannot run without it");
+    }
+    let real = u.join(staging, "tandem");
+    const nested = u.join(staging, "bin/tandem");
+    if (!fs.exists(real) && fs.exists(nested)) {
+      fs.mkdir(u.join(staging, "bin"), { recursive: true });
+      fs.rename(nested, real);
+    }
+    if (!fs.exists(real)) {
+      throw new Error("the tandem " + version + " archive holds no tandem binary");
+    }
+    fs.chmod(real, 493);
+    fs.mkdir(u.join(staging, "bin"), { recursive: true });
+    const launcher = "#!/bin/sh\n"
+      + "TANDEM_RUNTIME=\"" + dest + "/runtime\"\n"
+      + "export TANDEM_RUNTIME\n"
+      + "exec \"" + u.join(dest, "tandem") + "\" \"$@\"\n";
+    fs.writeFile(nested, launcher);
+    fs.chmod(nested, 493);
+    fs.rename(staging, dest);
+  } catch (e) {
+    if (fs.exists(tarPath)) { fs.unlink(tarPath); }
+    if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+    throw e;
+  }
+  fs.unlink(tarPath);
+  u.line("installed tandem " + version + " in " + dest);
+  return 0;
+}
+
+fn use(versionArg: string, dir: string): number {
+  const version = normalizeVersion(versionArg);
+  if (binaryFor(version).length === 0) {
+    throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
+  }
+  const at = u.abs(dir, process.cwd());
+  fs.mkdir(at, { recursive: true });
+  fs.writeFile(u.join(at, ".tandem-version"), version + "\n");
+  u.line("using tandem " + version + " in " + at + " (.tandem-version)");
+  return 0;
+}
+
+fn setDefault(versionArg: string): number {
+  const version = normalizeVersion(versionArg);
+  if (binaryFor(version).length === 0) {
+    throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
+  }
+  fs.mkdir(tandemDir(), { recursive: true });
+  fs.writeFile(defaultPath(), version + "\n");
+  u.line("default tandem is now " + version);
+  return 0;
+}
+
+fn uninstall(versionArg: string): number {
+  const version = normalizeVersion(versionArg);
+  const dest = u.join(tandemDir(), version);
+  if (!fs.exists(dest)) {
+    throw new Error("tandem " + version + " is not installed");
+  }
+  fs.rm(dest, { recursive: true, force: true });
+  u.line("removed tandem " + version);
+  if (defaultVersion() === version) {
+    if (fs.exists(defaultPath())) { fs.unlink(defaultPath()); }
+    u.line("cleared the default: it named " + version + " (set another with `loki tandem default <version>`)");
+  }
+  const file = findProjectFile(process.cwd());
+  if (file.length > 0 && projectVersion(process.cwd()) === version) {
+    u.eline("loki: " + file + " still names " + version + "; run `loki tandem use <version>` to pick another");
+  }
+  return 0;
+}
+
+fn list(): number {
+  const versions = installed();
+  if (versions.length === 0) {
+    u.line("no Tandem versions installed in " + tandemDir() + " (install one with `loki tandem install latest`)");
+    return 0;
+  }
+  const def = defaultVersion();
+  const proj = projectVersion(process.cwd());
+  const projFile = findProjectFile(process.cwd());
+  u.line("Tandem versions in " + tandemDir() + ":");
+  for (const v of versions) {
+    let marks = "";
+    if (v === def) { marks = marks + "  default"; }
+    if (v === proj) { marks = marks + "  project " + projFile; }
+    if (binaryFor(v).length === 0) { marks = marks + "  (missing binary)"; }
+    u.line("  " + v + marks);
+  }
+  return 0;
+}
+
+fn current(dir: string): number {
+  const env = os.getenv("TANDEM");
+  if (env !== undefined && env.length > 0) {
+    u.line(probe(env) + " (TANDEM=" + env + ")");
+    return 0;
+  }
+  const file = findProjectFile(dir);
+  if (file.length > 0) {
+    const v = projectVersion(dir);
+    let note = "";
+    if (binaryFor(v).length === 0) { note = " (not installed: run `loki tandem install " + v + "`)"; }
+    u.line(v + " (project " + file + ")" + note);
+    return 0;
+  }
+  const def = defaultVersion();
+  if (def.length > 0) {
+    let note = "";
+    if (binaryFor(def).length === 0) { note = " (not installed: run `loki tandem install " + def + "`)"; }
+    u.line(def + " (default)" + note);
+    return 0;
+  }
+  const v = probe("tandem");
+  if (v.length === 0) {
+    u.line("no Tandem selected (no .tandem-version, no default, and tandem is not on PATH)");
+  } else {
+    u.line(v + " (tandem on PATH)");
+  }
+  return 0;
+}
+
+export fn command(dir: string, words: string[]): number {
+  if (words.length === 0) {
+    u.line("Usage: loki tandem <install|list|use|default|current|uninstall> [version]");
+    return 0;
+  }
+  const verb = words[0];
+  const arg = words.length > 1 ? words[1] : "";
+  if (verb === "install") { return install(arg); }
+  if (verb === "list") { return list(); }
+  if (verb === "use") {
+    if (arg.length === 0) { throw new Error("loki tandem use needs a version, like 4.13.0"); }
+    return use(arg, dir);
+  }
+  if (verb === "default") {
+    if (arg.length === 0) { throw new Error("loki tandem default needs a version, like 4.13.0"); }
+    return setDefault(arg);
+  }
+  if (verb === "uninstall") {
+    if (arg.length === 0) { throw new Error("loki tandem uninstall needs a version, like 4.12.0"); }
+    return uninstall(arg);
+  }
+  if (verb === "current") { return current(dir); }
+  throw new Error("unknown tandem command '" + verb + "' (install, list, use, default, current, uninstall)");
+}

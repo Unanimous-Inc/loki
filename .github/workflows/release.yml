@@ -1,0 +1,157 @@
+name: Release (rolling)
+
+# loki is rolling release: there is one release, tagged `latest`, and every
+# push to main replaces it. Nothing here creates a version tag, and no old
+# release is kept -- a person always gets the latest build, and an old binary
+# refuses every command except `loki update`.
+#
+#   push to main -> build, test, package, replace the `latest` release assets
+#   workflow_dispatch -> the same, for the current main
+#
+# The binary is stamped with the commit it was built from (Makefile writes
+# src/stamp.tdm); build.txt in the release carries the same commit and is what
+# every loki invocation compares itself against.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rolling
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      build: ${{ steps.stamp.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: The build id is this commit
+        id: stamp
+        run: |
+          set -euo pipefail
+          echo "build=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install clang
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+
+      - name: Build tandem (the compiler loki is written in)
+        env:
+          TANDEM_TAG: v4.12.0
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$TANDEM_TAG" https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "$RUNNER_TEMP/tandem/bin" >> "$GITHUB_PATH"
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+
+      - name: Build loki
+        run: make
+
+      - name: The binary names its build and the Tandem floor
+        env:
+          BUILD: ${{ steps.stamp.outputs.build }}
+        run: |
+          set -euo pipefail
+          out=$(./bin/loki --version)
+          echo "$out"
+          case "$out" in
+            *"(build $BUILD)"*) ;;
+            *) echo "::error::loki --version did not name build $BUILD"; exit 1 ;;
+          esac
+          case "$out" in
+            *"supports tandem >="*) ;;
+            *) echo "::error::loki --version did not state the supported Tandem versions"; exit 1 ;;
+          esac
+
+      - name: Unit cases
+        run: make unit
+
+      - name: Command cases
+        run: make cli
+
+      - name: Package and checksums
+        env:
+          BUILD: ${{ steps.stamp.outputs.build }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package
+          install -m 0755 bin/loki dist/package/loki
+          tar -czf dist/loki-linux-x86_64.tar.gz -C dist/package loki
+          tar -tzf dist/loki-linux-x86_64.tar.gz
+          work=$(mktemp -d)
+          tar -xzf dist/loki-linux-x86_64.tar.gz -C "$work"
+          out=$("$work/loki" --version)
+          case "$out" in
+            *"(build $BUILD)"*) echo "packaged loki answers: $out" ;;
+            *) echo "::error::packaged loki answered '$out', expected build $BUILD"; exit 1 ;;
+          esac
+          printf '%s\n' "$BUILD" > dist/build.txt
+          (cd dist && sha256sum loki-linux-x86_64.tar.gz > SHA256SUMS)
+          sha256sum --check --strict dist/SHA256SUMS
+          cat dist/SHA256SUMS
+          cat dist/build.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/loki-linux-x86_64.tar.gz
+            dist/SHA256SUMS
+            dist/build.txt
+          if-no-files-found: error
+
+  publish:
+    name: Replace the rolling release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Publish `latest`
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          set -euo pipefail
+          notes=$(cat <<NOTES
+          Rolling loki build ${BUILD}.
+
+          loki is always the latest release: there is no version to pin and no
+          old release is kept. An old loki binary refuses every command except
+          \`loki update\`, which replaces it with this build.
+
+          \`loki-linux-x86_64.tar.gz\` holds the \`loki\` binary; \`SHA256SUMS\` covers
+          it and \`build.txt\` names the commit. This build supports tandem >= 4.12.0.
+          NOTES
+          )
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt --clobber
+            gh release edit latest --title "loki (rolling)" --notes "$notes" --latest
+          else
+            gh release create latest \
+              --title "loki (rolling)" \
+              --notes "$notes" \
+              --latest \
+              dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt
+          fi
+          gh release view latest

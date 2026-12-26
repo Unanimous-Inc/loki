@@ -1,0 +1,179 @@
+// Loki is rolling release: one release, tagged `latest`, replaced on every
+// push to main. There is no version to pin.
+//
+// Every command checks the latest release's build id against the one stamped
+// into this binary. An outdated binary refuses every command except
+// `loki update`; `loki update` downloads the latest archive, checks it against
+// SHA256SUMS, smoke-tests it and swaps it in place.
+
+import * as u from "./util.tdm";
+
+export fn site(): string {
+  const env = os.getenv("LOKI_UPDATE_SITE");
+  if (env !== undefined && env.length > 0) {
+    let s = env;
+    while (s.length > 1 && s[s.length - 1] === "/") { s = s.slice(0, s.length - 1); }
+    return s;
+  }
+  return "https://github.com/Unanimous-Inc/loki/releases/download/latest";
+}
+
+fn short(build: string): string {
+  if (build.length > 12) { return build.slice(0, 12); }
+  return build;
+}
+
+// "" when the site cannot be reached: an offline box cannot learn it is old,
+// and stays usable.
+fn latestBuild(): string {
+  let res: any = null;
+  try {
+    res = http.get(site() + "/build.txt");
+  } catch (e) {
+    return "";
+  }
+  const status = Number(res.status);
+  if (status !== 200) { return ""; }
+  return String(res.body).trim();
+}
+
+export fn requireCurrent(build: string): void {
+  const latest = latestBuild();
+  if (latest.length === 0) { return; }
+  if (latest !== build) {
+    throw new Error("this loki (build " + short(build) + ") is out of date: the latest release is build "
+      + short(latest) + ". Loki is rolling, so no other command runs until you run `loki update`.");
+  }
+}
+
+fn target(): string {
+  const platform = os.platform;
+  const arch = os.arch;
+  if (platform === "linux" && arch === "x64") { return "linux-x86_64"; }
+  if (platform === "darwin" && arch === "arm64") { return "macos-arm64"; }
+  if (platform === "darwin" && arch === "x64") { return "macos-x86_64"; }
+  throw new Error("there is no loki build for " + platform + " " + arch
+    + ": loki ships Linux x86-64, macOS arm64 and macOS x86-64");
+}
+
+fn archiveName(): string {
+  return "loki-" + target() + ".tar.gz";
+}
+
+fn getText(url: string, what: string): string {
+  let res: any = null;
+  try {
+    res = http.get(url);
+  } catch (e) {
+    throw new Error("could not download " + what + " from " + url + ": " + String(e));
+  }
+  const status = Number(res.status);
+  if (status !== 200) {
+    throw new Error("could not download " + what + ": " + url + " answered HTTP " + String(status));
+  }
+  return String(res.body);
+}
+
+fn hashFor(sums: string, asset: string): string {
+  for (const raw of sums.split("\n")) {
+    const line = raw.trim();
+    if (line.length === 0) { continue; }
+    let hash = "";
+    let name = "";
+    let stage = 0;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (stage === 0) {
+        if (c === " " || c === "\t") { stage = 1; continue; }
+        hash = hash + c;
+      } else if (stage === 1) {
+        if (c === " " || c === "\t") { continue; }
+        stage = 2;
+        name = c;
+      } else {
+        name = name + c;
+      }
+    }
+    while (name.length > 0 && name[0] === "*") { name = name.slice(1); }
+    while (name.length > 1 && name[0] === "." && name[1] === "/") { name = name.slice(2); }
+    if (name === asset) { return hash.toLowerCase(); }
+  }
+  return "";
+}
+
+export fn run(build: string, force: boolean, words: string[]): number {
+  const base = site();
+  const name = archiveName();
+
+  let targetBuild = "";
+  if (words.length > 0) {
+    throw new Error("loki is rolling: there is no version to pin; `loki update` always installs the latest release");
+  }
+  targetBuild = latestBuild();
+  if (targetBuild.length === 0) {
+    throw new Error("could not reach " + base + "/build.txt to find the latest loki release");
+  }
+  if (!force && targetBuild === build) {
+    u.line("loki is current (build " + short(build) + ")");
+    return 0;
+  }
+
+  const sums = getText(base + "/SHA256SUMS", "SHA256SUMS");
+  const want = hashFor(sums, name);
+  if (want.length === 0) {
+    throw new Error("SHA256SUMS for the latest loki release has no line for " + name + "; refusing to install unverified bytes");
+  }
+  const body = getText(base + "/" + name, name);
+  const got = u.sha(body);
+  if (got !== want) {
+    throw new Error("checksum mismatch for " + name + ": SHA256SUMS says " + want
+      + ", the downloaded bytes hash to " + got + " — " + process.execPath + " was not changed");
+  }
+
+  const exe = process.execPath;
+  const here = u.dir(exe);
+  const staging = u.join(here, ".loki-update-" + String(process.pid));
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  fs.mkdir(staging, { recursive: true });
+  const tarPath = u.join(staging, name);
+  fs.writeFile(tarPath, body);
+  try {
+    const list = u.capture("tar", ["-tzf", tarPath], staging);
+    if (list.code !== 0) {
+      throw new Error("cannot read " + name + ": " + list.err.trim());
+    }
+    for (const raw of list.out.split("\n")) {
+      const entry = raw.trim();
+      if (entry.length === 0) { continue; }
+      if (entry[0] === "/") {
+        throw new Error("refusing to unpack " + name + ": it names `" + entry + "`, an absolute path");
+      }
+      for (const part of entry.split("/")) {
+        if (part === "..") {
+          throw new Error("refusing to unpack " + name + ": it names `" + entry + "`, outside its directory");
+        }
+      }
+    }
+    const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], staging);
+    if (ex.code !== 0) {
+      throw new Error("could not unpack " + name + ": " + ex.err.trim());
+    }
+    let candidate = u.join(staging, "loki");
+    if (!fs.exists(candidate)) { candidate = u.join(staging, "bin/loki"); }
+    if (!fs.exists(candidate)) {
+      throw new Error("the latest loki archive holds no loki binary");
+    }
+    fs.chmod(candidate, 493);
+    const smoke = u.capture(candidate, ["--version"], staging);
+    if (smoke.code !== 0 || smoke.out.indexOf("loki ") !== 0) {
+      throw new Error("the downloaded loki did not answer --version: " + smoke.err.trim() + smoke.out.trim());
+    }
+    fs.rename(candidate, exe);
+    u.line("updated loki to build " + short(targetBuild) + " (" + exe + ")");
+  } catch (e) {
+    if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+    throw e;
+  }
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  return 0;
+}
