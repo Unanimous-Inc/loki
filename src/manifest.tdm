@@ -19,7 +19,25 @@ export interface Script {
 
 export interface Req {
   name: string;
-  version: string;
+  version: string;   // exact version (pinned), or the word "rolling"
+}
+
+export fn isRolling(version: string): boolean {
+  return version === "rolling";
+}
+
+// A pinned version is exactly three dot-separated numbers.
+export fn isVersion(v: string): boolean {
+  const parts = v.split(".");
+  if (parts.length !== 3) { return false; }
+  for (const p of parts) {
+    if (p.length === 0) { return false; }
+    for (let i = 0; i < p.length; i++) {
+      const c = p[i];
+      if (c < "0" || c > "9") { return false; }
+    }
+  }
+  return true;
 }
 
 export interface Manifest {
@@ -135,7 +153,15 @@ export fn load(dirIn: string): Manifest {
     for (const item of requireNode.items) {
       const rn = strOf(field(item, "name"), "");
       if (rn.length === 0) { throw new Error("package.tdm: a require entry needs a name"); }
-      requires.push(req(rn, strOf(field(item, "version"), "0.0.0")));
+      const rv = strOf(field(item, "version"), "");
+      if (rv.length === 0) {
+        throw new Error("package.tdm: " + rn + " needs a version (an exact version like \"1.2.0\", or \"rolling\")");
+      }
+      if (!isRolling(rv) && !isVersion(rv)) {
+        throw new Error("package.tdm: " + rn + " has version '" + rv
+          + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\"");
+      }
+      requires.push(req(rn, rv));
     }
   } else if (requireNode.kind !== "none") {
     throw new Error("package.tdm: require must be an array of { name = \"...\", version = \"...\" }");
@@ -300,8 +326,8 @@ export fn scriptNamed(m: Manifest, name: string): Script {
   throw new Error("package.tdm: " + m.name + " has no script named '" + name + "'");
 }
 
-// A version floor is read as three numbers; anything that is not three numbers
-// counts as zero, so a malformed floor cannot silently pass.
+// A version is read as three numbers; anything that is not three numbers
+// counts as zero, so a malformed version cannot silently pass.
 export fn versionTriple(v: string): number[] {
   const out: number[] = [0, 0, 0];
   const parts = v.split(".");

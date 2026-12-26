@@ -675,19 +675,33 @@ fn withRequires(m: Manifest, items: Req[]): string {
   return text + "require = " + renderRequires(items) + "\n";
 }
 
-fn registryAdd(ctx: Ctx, name: string): number {
+fn registryAdd(ctx: Ctx, arg: string): number {
+  let name = arg;
+  let asked = "";
+  const at = arg.indexOf("@");
+  if (at >= 0) {
+    name = arg.slice(0, at);
+    asked = arg.slice(at + 1);
+  }
+  if (name.length === 0) { throw new Error("loki add: '" + arg + "' names no package"); }
   for (const r of ctx.root.requires) {
     if (r.name === name) { throw new Error("loki add: " + name + " is already required"); }
   }
+  if (asked.length > 0 && asked !== "rolling" && !mf.isVersion(asked)) {
+    throw new Error("loki add: '" + asked + "' is neither an exact version like 1.2.0 nor \"rolling\"");
+  }
   const cat = catalog.load(registry.catalogUrl(ctx.root));
-  const entry = catalog.pickLatest(cat, name);
+  const entry = asked.length === 0 || asked === "rolling"
+    ? catalog.pickLatest(cat, name)
+    : catalog.pickExact(cat, name, asked);
   const requires = ctx.root.requires.slice();
-  requires.push(mf.req(name, entry.version));
+  requires.push(mf.req(name, asked.length === 0 ? entry.version : asked));
   fs.writeFile(ctx.root.file, withRequires(ctx.root, requires));
   const reread = mf.load(ctx.root.dir);
   const fresh = registry.resolve(reread, ctx.locked, false);
   lock.write(ctx.root.dir, fresh);
-  u.eline("     Added " + name + " " + entry.version + " from " + cat.source);
+  const said = asked === "rolling" ? "rolling (resolved " + entry.version + ")" : entry.version;
+  u.eline("     Added " + name + " " + said + " from " + cat.source);
   return 0;
 }
 

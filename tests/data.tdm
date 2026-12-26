@@ -1,5 +1,5 @@
 // Unit cases for the parts of loki that are pure: the plain-data reader, the
-// lockfile's bytes, version floors and paths. `tandem run tests/data.tdm`.
+// lockfile's bytes, version pins, rolling and paths. `tandem run tests/data.tdm`.
 
 import { parse, field, has, strOf, strList, show } from "../src/data.tdm";
 import * as mf from "../src/manifest.tdm";
@@ -107,9 +107,15 @@ assert(mf.splitSource("owner/repo?x=1").length === 0);
 assert(mf.compareVersions("1.2.0", "1.2.0") === 0);
 assert(mf.compareVersions("1.3.0", "1.2.9") > 0);
 assert(mf.compareVersions("2.0.0", "1.9.9") > 0);
-assert(lock.satisfies("1.2.0", "1.4.0"));
+assert(lock.satisfies("1.2.0", "1.2.0"), "a pinned version matches only itself");
+assert(!lock.satisfies("1.2.0", "1.4.0"), "a pinned version refuses a newer one");
 assert(!lock.satisfies("1.2.0", "1.1.0"));
-assert(!lock.satisfies("1.2.0", "2.0.0"));
+assert(lock.satisfies("rolling", "1.4.0"), "rolling accepts whatever the lock resolved");
+assert(mf.isVersion("1.2.0"));
+assert(!mf.isVersion("1.2"));
+assert(!mf.isVersion("latest"));
+assert(mf.isRolling("rolling"));
+assert(!mf.isRolling("latest"));
 
 // --- paths ----------------------------------------------------------------
 
@@ -135,15 +141,14 @@ const cat = catalog.parse(
   + "semver 0.1.0  https://x/semver-0.1.0.tar.gz " + "d".repeat(64) + "\n", "index.tdm");
 assert(cat.entries.length === 4, "four catalog entries");
 assert(catalog.pickLatest(cat, "ansi").version === "1.0.0");
-assert(catalog.pick(cat, "ansi", "0.1.0").version === "0.3.0", "same major, highest at or above floor");
-assert(catalog.pick(cat, "ansi", "0.3.0").version === "0.3.0");
-assert(catalog.pick(cat, "ansi", "1.0.0").version === "1.0.0");
+assert(catalog.pickExact(cat, "ansi", "0.1.0").version === "0.1.0", "an exact pin takes exactly that version");
+assert(catalog.pickExact(cat, "ansi", "1.0.0").version === "1.0.0");
 let missing = "";
-try { catalog.pick(cat, "nope", "0.0.0"); } catch (e) { missing = String(e); }
+try { catalog.pickExact(cat, "nope", "0.1.0"); } catch (e) { missing = String(e); }
 assert(contains(missing, "nope is not in index.tdm"), missing);
 let high = "";
-try { catalog.pick(cat, "semver", "2.0.0"); } catch (e) { high = String(e); }
-assert(contains(high, "no version at or above 2.0.0"), high);
+try { catalog.pickExact(cat, "semver", "2.0.0"); } catch (e) { high = String(e); }
+assert(contains(high, "semver has no version 2.0.0") && contains(high, "have: 0.1.0"), high);
 let malformed = "";
 try { catalog.parse("ansi 0.1.0 https://x/a.tgz\n", "index.tdm"); } catch (e) { malformed = String(e); }
 assert(contains(malformed, "index.tdm:1:") && contains(malformed, "expected"), malformed);
@@ -164,4 +169,4 @@ try { tc.requireSupported("4.11.0"); } catch (e) { oldErr = String(e); }
 assert(contains(oldErr, "older than the 4.12.0") && contains(oldErr, "loki tandem use"), oldErr);
 assert(tc.requireSupported("4.13.0") === undefined);
 
-println("data: " + String(62) + " assertions ok");
+println("data: " + String(63) + " assertions ok");

@@ -70,7 +70,7 @@ number:
 | `name` | yes | string | the package name a bare import and the lock use |
 | `entry` | yes | string | the module `import … from "<name>"` resolves to; a manifest without one is refused by name |
 | `deps` | no | `string[]` | path dependencies, as written relative to the package |
-| `require` | no | `{ name, version }[]` | locked requirements, matched against `loki.lock` |
+| `require` | no | `{ name, version }[]` | dependencies; `version` is an exact pinned version, or `rolling` |
 | `compiler` | no | string | the compiler version the package expects |
 | `catalog` | no | string | the catalog the lock records |
 | `source` | no | string | the GitHub repository that owns the package name, as `"owner/repo"`; `loki publish` requires it |
@@ -160,7 +160,10 @@ path "geometry" { path = "../geometry" }
 
 `build`, `run`, `test`, `bench` and `check` consume it: a locked registry package
 is taken from `vendor/<name>` and refused when it is not installed; a path
-dependency is resolved from `deps` and recorded as a marker. When the lock is
+dependency is resolved from `deps` and recorded as a marker. A rolling
+requirement's block carries the exact version, url, sha256 and tree it resolved
+to when it was installed, so `verify` answers from the lock without the network.
+When the lock is
 missing or out of date, the command rewrites it first — unless `--locked` was
 given, in which case loki refuses to resolve and says what is stale and why. With
 a current lock, `--locked` writes nothing at all.
@@ -223,8 +226,37 @@ require  = [{ name = "ansi", version = "0.1.0" }]
 ```
 
 The catalog is one `name version url sha256` line per published version.
-Resolution takes the highest version at or above the manifest's floor in the
-same major version.
+
+### Pinned and rolling dependencies
+
+A dependency is **pinned to an exact version by default**: `version = "1.2.0"`
+is the only version that satisfies it. A newer version appearing in the catalog
+does not move it, and asking for a version the catalog does not publish is an
+error naming the versions that exist. `loki add <name>` writes the highest
+published version as that exact pin; `loki add <name>@<version>` pins a version
+you choose.
+
+A dependency is **rolling** when its version is the word `rolling` — the one
+spelling loki accepts for it (`latest` is refused):
+
+```toml
+require = [
+  { name = "ansi",  version = "0.1.0" },     # pinned: stays at 0.1.0
+  { name = "gizmo", version = "rolling" },   # rolling: latest published
+]
+```
+
+`loki add gizmo@rolling` writes that line. Resolution takes the highest
+published version of a rolling package, and `loki.lock` records the exact
+version it resolved to at install time (with its url, sha256 and tree), so
+`verify` still answers offline and `install`/`build` reinstall exactly what was
+locked. Only `loki refresh` moves a rolling dependency on to the catalog's
+highest published version; it leaves pinned dependencies where they are.
+
+**Rolling is experimental and not recommended for production; it is fine for
+development.** A rolling dependency can change under a build without anything
+in your repository changing, which is the opposite of what a reproducible
+production build needs.
 
 ```
 $ loki add ansi
@@ -250,11 +282,11 @@ $ loki remove ansi
      Removed ansi
 ```
 
-`refresh` looks every requirement up in the catalog again and moves it to the
-highest version at or above its floor in the same major version, replacing
-`vendor/<name>` and rewriting the lock. `remove <name>` takes a registry
-requirement out of `package.tdm`, deletes its vendor tree, and rewrites the
-lock.
+`refresh` looks only rolling requirements up in the catalog again, moves each
+to the highest published version, replaces `vendor/<name>` and rewrites the
+lock; a pinned requirement stays at its exact version. `remove <name>` takes a
+registry requirement out of `package.tdm`, deletes its vendor tree, and rewrites
+the lock.
 
 `verify` itself is still offline: it recomputes each `vendor/<name>` tree digest
 and refuses a tree that was edited after it was fetched. The only network call
