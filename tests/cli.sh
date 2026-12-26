@@ -435,6 +435,18 @@ mkrepo() {
   printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello3/package.tdm"
   printf 'export fn hi(): string { return "hi three"; }\n' > "$work/repo/hello3/src/lib.tdm"
   ( cd "$work/repo" && tar -czf hello-0.3.0.tar.gz -C hello3 package.tdm src )
+  mkdir -p "$work/repo/gizmo1/src"
+  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo1/package.tdm"
+  printf 'export fn spin(): string { return "gizmo one"; }\n' > "$work/repo/gizmo1/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.1.0.tar.gz -C gizmo1 package.tdm src )
+  mkdir -p "$work/repo/gizmo2/src"
+  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo2/package.tdm"
+  printf 'export fn spin(): string { return "gizmo two"; }\n' > "$work/repo/gizmo2/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.2.0.tar.gz -C gizmo2 package.tdm src )
+  mkdir -p "$work/repo/gizmo3/src"
+  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo3/package.tdm"
+  printf 'export fn spin(): string { return "gizmo three"; }\n' > "$work/repo/gizmo3/src/lib.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.3.0.tar.gz -C gizmo3 package.tdm src )
   mkdir -p "$work/repo/bad/src"
   printf 'name = "bad"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/bad/package.tdm"
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
@@ -442,13 +454,23 @@ mkrepo() {
   h1=$(sha256sum "$work/repo/hello-0.1.0.tar.gz" | cut -d' ' -f1)
   h2=$(sha256sum "$work/repo/hello-0.2.0.tar.gz" | cut -d' ' -f1)
   h3=$(sha256sum "$work/repo/hello-0.3.0.tar.gz" | cut -d' ' -f1)
+  hg1=$(sha256sum "$work/repo/gizmo-0.1.0.tar.gz" | cut -d' ' -f1)
+  hg2=$(sha256sum "$work/repo/gizmo-0.2.0.tar.gz" | cut -d' ' -f1)
+  hg3=$(sha256sum "$work/repo/gizmo-0.3.0.tar.gz" | cut -d' ' -f1)
   hb=$(sha256sum "$work/repo/bad-0.1.0.tar.gz" | cut -d' ' -f1)
   {
     printf '# test catalog\n'
     printf 'hello 0.1.0 http://127.0.0.1:%s/hello-0.1.0.tar.gz %s\n' "$port" "$h1"
     printf 'hello 0.2.0 http://127.0.0.1:%s/hello-0.2.0.tar.gz %s\n' "$port" "$h2"
+    printf 'gizmo 0.1.0 http://127.0.0.1:%s/gizmo-0.1.0.tar.gz %s\n' "$port" "$hg1"
+    printf 'gizmo 0.2.0 http://127.0.0.1:%s/gizmo-0.2.0.tar.gz %s\n' "$port" "$hg2"
     printf 'bad   0.1.0 http://127.0.0.1:%s/bad-0.1.0.tar.gz %s\n' "$port" "0000000000000000000000000000000000000000000000000000000000000000"
   } > "$work/repo/index.tdm"
+}
+
+# The version = line of one package block in loki.lock.
+locked_version() {
+  awk -v pkg="\"$1\"" '$1 == "package" && $2 == pkg { f = 1 } f && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' loki.lock
 }
 
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -457,6 +479,23 @@ mkrepo
 server_pid=$!
 sleep 1
 printf 'catalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" >> package.tdm
+
+out=$("$loki" add hello@0.9.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'hello has no version 0.9.0' \
+   && ! grep -q 'name = "hello", version' package.tdm; then
+  ok "a pinned dependency refuses a version the catalog does not publish"
+else
+  bad "pinned add of a missing version gave status $status" "$out"
+fi
+
+out=$("$loki" add hello@latest 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'rolling'; then
+  ok "an add suffix other than an exact version or rolling is refused by name"
+else
+  bad "add hello@latest gave status $status" "$out"
+fi
 
 out=$("$loki" add hello 2>&1)
 status=$?
@@ -509,31 +548,61 @@ if grep -q 'name = "bad"' package.tdm; then
   "$loki" remove bad >/dev/null 2>&1
 fi
 
-# --------------------------------------------------- the registry: update/remove
+# --------------------------------------------------- the registry: pinned vs rolling
+
+# Pin hello to 0.1.0 by hand while the catalog publishes 0.1.0 and 0.2.0, and
+# ask gizmo to roll. The pin holds at 0.1.0 (a pinned dependency refuses the
+# newer 0.2.0) while rolling takes 0.2.0 and the lock says so.
+sed -i 's|^require = .*|require = [{ name = "hello", version = "0.1.0" }, { name = "gizmo", version = "rolling" }]|' package.tdm
+out=$("$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$(locked_version hello)" = "0.1.0" ] \
+   && [ "$(locked_version gizmo)" = "0.2.0" ] \
+   && grep -q 'hi()' vendor/hello/src/lib.tdm && ! grep -q 'hi two' vendor/hello/src/lib.tdm \
+   && grep -q 'gizmo two' vendor/gizmo/src/lib.tdm; then
+  ok "a pinned dependency refuses the newer 0.2.0 while rolling takes it; the lock records which"
+else
+  bad "pinned/rolling install gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
+fi
 
 printf 'hello 0.3.0 http://127.0.0.1:%s/hello-0.3.0.tar.gz %s\n' "$port" "$h3" >> "$work/repo/index.tdm"
+printf 'gizmo 0.3.0 http://127.0.0.1:%s/gizmo-0.3.0.tar.gz %s\n' "$port" "$hg3" >> "$work/repo/index.tdm"
 out=$("$loki" update 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && grep -q 'version = "0.3.0"' loki.lock \
-   && grep -q 'hi three' vendor/hello/src/lib.tdm; then
-  ok "update raises hello 0.2.0 to the higher catalog version 0.3.0"
+if [ "$status" -eq 0 ] && [ "$(locked_version hello)" = "0.1.0" ] \
+   && [ "$(locked_version gizmo)" = "0.3.0" ] \
+   && grep -q 'gizmo three' vendor/gizmo/src/lib.tdm; then
+  ok "update leaves pinned hello at 0.1.0 and moves rolling gizmo to 0.3.0"
 else
-  bad "update gave status $status" "$out"
+  bad "update gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
 fi
 out=$("$loki" verify 2>&1)
-if [ "$?" -eq 0 ] && printf '%s' "$out" | grep -q 'ok hello 0.3.0'; then
-  ok "verify passes after the update"
+if [ "$?" -eq 0 ] && printf '%s' "$out" | grep -q 'ok hello 0.1.0' \
+   && printf '%s' "$out" | grep -q 'ok gizmo 0.3.0'; then
+  ok "verify passes offline after the rolling update and names the versions the lock resolved to"
 else
   bad "verify after update" "$out"
 fi
+
+sed -i 's|version = "rolling"|version = "latest"|' package.tdm
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'rolling'; then
+  ok "package.tdm refuses a requirement version that is neither exact nor rolling"
+else
+  bad "manifest version latest gave status $status" "$out"
+fi
+sed -i 's|version = "latest"|version = "rolling"|' package.tdm
+
 out=$("$loki" remove hello 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && grep -q 'require = \[\]' package.tdm \
+if [ "$status" -eq 0 ] && ! grep -q 'name = "hello", version' package.tdm \
    && ! grep -q 'package "hello"' loki.lock && [ ! -d vendor/hello ]; then
-  ok "remove takes the registry package out of the manifest, the lock and vendor/"
+  ok "remove takes a registry package out of the manifest, the lock and vendor/"
 else
   bad "remove hello gave status $status" "$out; $(cat loki.lock 2>/dev/null)"
 fi
+"$loki" remove gizmo >/dev/null 2>&1
 
 
 # -------------------------------------------------------------------- publish

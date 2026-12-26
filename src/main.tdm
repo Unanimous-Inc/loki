@@ -27,7 +27,7 @@ fn usage(): void {
   u.line("");
   u.line("Dependencies");
   u.line("  install          resolve requirements from the catalog and write loki.lock");
-  u.line("  add <name|path>  add a registry package or a path dependency and rewrite loki.lock");
+  u.line("  add <name|path>  add a registry package (pinned, or name@rolling) or a path dependency");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
   u.line("  update           refresh loki.lock");
   u.line("  list             print the graph in loki.lock");

@@ -245,18 +245,17 @@ export fn findPath(lock: Lock, name: string): PathDep {
   throw new Error("loki.lock: " + name + " is not locked");
 }
 
-// The requirement is satisfied by a locked entry when the entry is at or above
-// the floor and shares its major version -- the one range v1 has.
-export fn satisfies(floor: string, have: string): boolean {
-  const f = mf.versionTriple(floor);
-  const g = mf.versionTriple(have);
-  if (f[0] !== g[0]) { return false; }
-  return mf.compareVersions(have, floor) >= 0;
+// A pinned requirement is satisfied only by exactly that version; a rolling
+// requirement is satisfied by whatever version the lock resolved at install.
+export fn satisfies(want: string, have: string): boolean {
+  if (want === "rolling") { return true; }
+  return have === want;
 }
 
 // Build the lock a manifest implies. Locked entries are carried over verbatim
-// when they still satisfy the floor, which is what makes the build deterministic
-// and offline; a requirement this build cannot place is named, not guessed.
+// when they still satisfy the requirement (exactly, when pinned; any resolved
+// version, when rolling), which is what makes the build deterministic and
+// offline; a requirement this build cannot place is named, not guessed.
 export fn resolve(m: Manifest, previous: Lock): Lock {
   const lock = empty(m.catalog);
   for (const r of m.requires) {

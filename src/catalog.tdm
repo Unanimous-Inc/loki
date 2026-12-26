@@ -4,8 +4,8 @@
 //
 //   name version url sha256
 //
-// `#` starts a comment. A version is exact; resolution takes the highest
-// published version at or above the floor a manifest names.
+// `#` starts a comment. A version is exact: a pinned requirement asks for one
+// exact version, a rolling requirement takes the highest published one.
 
 export interface Entry {
   name: string;
@@ -86,7 +86,8 @@ export fn load(url: string): Catalog {
 }
 
 // Highest published version of `name`, whatever its major version. This is
-// what `loki add <name>` records as the floor in the manifest.
+// what `loki add <name>` pins in the manifest and what a rolling requirement
+// resolves to.
 export fn pickLatest(cat: Catalog, name: string): Entry {
   let best = -1;
   for (let i = 0; i < cat.entries.length; i++) {
@@ -100,27 +101,19 @@ export fn pickLatest(cat: Catalog, name: string): Entry {
   return cat.entries[best];
 }
 
-// Highest published version of `name` at or above `floor`, or an error that
-// names the package and the floor it could not meet.
-export fn pick(cat: Catalog, name: string, floor: string): Entry {
-  let best = -1;
-  for (let i = 0; i < cat.entries.length; i++) {
-    const e = cat.entries[i];
+// The entry for exactly `version`, or an error that names the versions that
+// are published. A pinned dependency never falls back to a newer one.
+export fn pickExact(cat: Catalog, name: string, version: string): Entry {
+  let seen = "";
+  for (const e of cat.entries) {
     if (e.name !== name) { continue; }
-    if (!lockSatisfies(floor, e.version)) { continue; }
-    if (best < 0 || compareVersions(e.version, cat.entries[best].version) > 0) { best = i; }
+    if (e.version === version) { return e; }
+    seen = seen + (seen.length > 0 ? ", " : "") + e.version;
   }
-  if (best < 0) {
-    let seen = "";
-    for (const e of cat.entries) {
-      if (e.name === name) { seen = seen + (seen.length > 0 ? ", " : "") + e.version; }
-    }
-    if (seen.length === 0) {
-      throw new Error("catalog: " + name + " is not in " + cat.source);
-    }
-    throw new Error("catalog: " + name + " has no version at or above " + floor + " (have: " + seen + ")");
+  if (seen.length === 0) {
+    throw new Error("catalog: " + name + " is not in " + cat.source);
   }
-  return cat.entries[best];
+  throw new Error("catalog: " + name + " has no version " + version + " (have: " + seen + ")");
 }
 
 fn compareVersions(a: string, b: string): number {
@@ -142,13 +135,5 @@ fn triple(v: string): number[] {
     out[i] = n;
   }
   return out;
-}
-
-// The one range v1 has: at or above the floor, same major version.
-fn lockSatisfies(floor: string, have: string): boolean {
-  const f = triple(floor);
-  const g = triple(have);
-  if (f[0] !== g[0]) { return false; }
-  return compareVersions(have, floor) >= 0;
 }
 
