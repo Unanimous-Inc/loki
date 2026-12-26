@@ -23,7 +23,8 @@ fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 server_pid=""
-trap 'rm -rf "$work"; if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null; fi' EXIT INT TERM
+rolling_pid=""
+trap 'rm -rf "$work"; if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null; fi; if [ -n "$rolling_pid" ]; then kill "$rolling_pid" 2>/dev/null; fi' EXIT INT TERM
 cp -r "$here/examples/workspace" "$work/ws"
 cd "$work/ws/app" || exit 1
 
@@ -31,6 +32,19 @@ export TANDEM=${TANDEM:-tandem}
 # Never install into the real home: every install case lands under $work.
 LOKI_PREFIX="$work/prefix"
 export LOKI_PREFIX
+LOKI_HOME="$work/loki-home"
+export LOKI_HOME
+
+# Every command checks the rolling release against its own build stamp. Serve a
+# build.txt that names this binary's build; the update cases change it.
+rolling_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+mkdir -p "$work/rolling"
+build_id=$("$loki" --version | sed -n 's/.*(build \([^)]*\)).*/\1/p')
+printf '%s\n' "$build_id" > "$work/rolling/build.txt"
+( cd "$work/rolling" && python3 -m http.server "$rolling_port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+rolling_pid=$!
+sleep 1
+export LOKI_UPDATE_SITE="http://127.0.0.1:$rolling_port"
 
 fails=0
 count=0
@@ -567,14 +581,14 @@ fi
 
 printf 'hello 0.3.0 http://127.0.0.1:%s/hello-0.3.0.tar.gz %s\n' "$port" "$h3" >> "$work/repo/index.tdm"
 printf 'gizmo 0.3.0 http://127.0.0.1:%s/gizmo-0.3.0.tar.gz %s\n' "$port" "$hg3" >> "$work/repo/index.tdm"
-out=$("$loki" update 2>&1)
+out=$("$loki" refresh 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && [ "$(locked_version hello)" = "0.1.0" ] \
    && [ "$(locked_version gizmo)" = "0.3.0" ] \
    && grep -q 'gizmo three' vendor/gizmo/src/lib.tdm; then
-  ok "update leaves pinned hello at 0.1.0 and moves rolling gizmo to 0.3.0"
+  ok "refresh leaves pinned hello at 0.1.0 and moves rolling gizmo to 0.3.0"
 else
-  bad "update gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
+  bad "refresh gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
 fi
 out=$("$loki" verify 2>&1)
 if [ "$?" -eq 0 ] && printf '%s' "$out" | grep -q 'ok hello 0.1.0' \
@@ -604,6 +618,188 @@ else
 fi
 "$loki" remove gizmo >/dev/null 2>&1
 
+
+
+# ------------------------------------------------------ rolling release: update
+
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) utarget=linux-x86_64 ;;
+  Darwin/arm64) utarget=macos-arm64 ;;
+  Darwin/x86_64) utarget=macos-x86_64 ;;
+  *) utarget=unknown ;;
+esac
+
+printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'run `loki update`'; then
+  ok "an outdated loki refuses a command and names the fix (loki update)"
+else
+  bad "outdated loki gave status $status" "$out"
+fi
+out=$("$loki" --version 2>&1)
+if [ $? -eq 0 ] && printf '%s' "$out" | grep -q "$build_id"; then
+  ok "an outdated loki still answers --version with its build"
+else
+  bad "--version failed on an outdated binary" "$out"
+fi
+out=$("$loki" update 4.12.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no version to pin'; then
+  ok "loki update refuses a version: the release is rolling"
+else
+  bad "loki update with a version gave status $status" "$out"
+fi
+
+cp "$loki" "$work/loki-copy"
+mkdir -p "$work/rolling/package"
+cp "$loki" "$work/rolling/package/loki"
+( cd "$work/rolling" && tar -czf "loki-$utarget.tar.gz" -C package loki )
+( cd "$work/rolling" && printf '%064d  loki-%s.tar.gz\n' 0 "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && cmp -s "$work/loki-copy" "$loki"; then
+  ok "loki update refuses an archive whose sha256 does not match SHA256SUMS and leaves the binary alone"
+else
+  bad "checksum mismatch on update gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-copy" "$loki"; then
+  ok "loki update verifies, smoke-tests and swaps in the latest binary"
+else
+  bad "loki update gave status $status" "$out"
+fi
+printf '%s\n' "$build_id" > "$work/rolling/build.txt"
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" tandem current 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "the swapped binary runs and is current again"
+else
+  bad "the updated binary was not current (status $status)" "$out"
+fi
+
+# -------------------------------------------------- Tandem versions: the manager
+
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) ttarget=linux-x86_64 ;;
+  Darwin/arm64) ttarget=macos-arm64 ;;
+  Darwin/x86_64) ttarget=macos-x86_64 ;;
+  *) ttarget=unknown ;;
+esac
+export LOKI_TANDEM_SITE="http://127.0.0.1:$port/tandem"
+export LOKI_TANDEM_API="http://127.0.0.1:$port/tandem/latest.json"
+real_tandem=$(command -v tandem)
+
+mkfake() {
+  v=$1
+  dir="$work/repo/tandems/$v"
+  mkdir -p "$dir/bin" "$dir/runtime"
+  if [ "$v" = "4.13.0" ]; then
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nexec "%s" "$@"\n' "$v" "$real_tandem" > "$dir/bin/tandem"
+  else
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\necho "tandem %s cannot build" >&2; exit 1\n' "$v" "$v" > "$dir/bin/tandem"
+  fi
+  chmod 755 "$dir/bin/tandem"
+  printf 'runtime for %s\n' "$v" > "$dir/runtime/README"
+  mkdir -p "$work/repo/tandem/v$v"
+  ( cd "$work/repo/tandems" && tar -czf "$work/repo/tandem/v$v/tandem-$v-$ttarget.tar.gz" -C "$v" bin runtime )
+  ( cd "$work/repo/tandem/v$v" && sha256sum "tandem-$v-$ttarget.tar.gz" > SHA256SUMS )
+}
+mkfake 4.13.0
+mkfake 4.11.0
+printf '{"tag_name":"v4.13.0"}\n' > "$work/repo/tandem/latest.json"
+
+out=$("$loki" tandem install 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -x "$LOKI_HOME/tandem/4.13.0/bin/tandem" ] \
+   && "$LOKI_HOME/tandem/4.13.0/bin/tandem" --version | grep -q 'tandem 4.13.0'; then
+  ok "tandem install downloads, verifies and installs 4.13.0 with a launcher"
+else
+  bad "tandem install 4.13.0 gave status $status" "$out"
+fi
+out=$("$loki" tandem install latest 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -x "$LOKI_HOME/tandem/4.13.0/bin/tandem" ]; then
+  ok "tandem install latest resolves the latest release and is idempotent"
+else
+  bad "tandem install latest gave status $status" "$out"
+fi
+out=$("$loki" tandem install 4.11.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -x "$LOKI_HOME/tandem/4.11.0/bin/tandem" ]; then
+  ok "tandem install accepts an older release that predates loki support"
+else
+  bad "tandem install 4.11.0 gave status $status" "$out"
+fi
+out=$("$loki" tandem list 2>&1)
+if printf '%s' "$out" | grep -q '4.13.0' && printf '%s' "$out" | grep -q '4.11.0'; then
+  ok "tandem list shows both installed versions"
+else
+  bad "tandem list" "$out"
+fi
+out=$("$loki" tandem use 4.13.0 2>&1)
+if [ $? -eq 0 ] && [ "$(cat .tandem-version 2>/dev/null)" = "4.13.0" ]; then
+  ok "tandem use writes .tandem-version in the project"
+else
+  bad "tandem use 4.13.0" "$out"
+fi
+out=$(TANDEM= "$loki" tandem current 2>&1)
+if printf '%s' "$out" | grep -q '4.13.0 (project'; then
+  ok "tandem current reports the project version"
+else
+  bad "tandem current with a project file" "$out"
+fi
+out=$(TANDEM= "$loki" build -j2 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished dev'; then
+  ok "a build uses the project-selected tandem from .tandem-version"
+else
+  bad "build with the project-selected tandem gave status $status" "$out"
+fi
+rm -f .tandem-version
+out=$("$loki" tandem use 4.11.0 2>&1)
+out=$(TANDEM= "$loki" build -j2 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'older than the 4.12.0' && printf '%s' "$out" | grep -q '4.11.0'; then
+  ok "loki refuses to build with a tandem older than the 4.12.0 it supports"
+else
+  bad "build with old tandem gave status $status" "$out"
+fi
+out=$(TANDEM= "$loki" tandem current 2>&1)
+if printf '%s' "$out" | grep -q '4.11.0'; then
+  ok "an old tandem stays selected and reportable for its own commands"
+else
+  bad "tandem current with old tandem" "$out"
+fi
+rm -f .tandem-version
+out=$("$loki" tandem default 4.13.0 2>&1)
+if [ $? -eq 0 ] && [ "$(cat "$LOKI_HOME/tandem/default" 2>/dev/null)" = "4.13.0" ]; then
+  ok "tandem default writes the installed default"
+else
+  bad "tandem default 4.13.0" "$out"
+fi
+out=$(TANDEM= "$loki" tandem current 2>&1)
+if printf '%s' "$out" | grep -q '4.13.0 (default)'; then
+  ok "tandem current falls back to the default"
+else
+  bad "tandem current with a default" "$out"
+fi
+out=$("$loki" tandem uninstall 4.11.0 2>&1)
+if [ $? -eq 0 ] && [ ! -d "$LOKI_HOME/tandem/4.11.0" ]; then
+  ok "tandem uninstall removes an installed version"
+else
+  bad "tandem uninstall 4.11.0" "$out"
+fi
+out=$("$loki" tandem use 9.9.9 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'is not installed'; then
+  ok "tandem use refuses a version that is not installed"
+else
+  bad "tandem use 9.9.9 gave status $status" "$out"
+fi
 
 # -------------------------------------------------------------------- publish
 

@@ -1,130 +1,46 @@
-name: Release
+name: Release (rolling)
 
-# A release starts from a tag and from nothing else: pushing vX.Y.Z publishes
-# that tree, and the dispatch path re-runs an existing tag for a release that
-# failed after the tag was pushed. It never creates a tag.
+# loki is rolling release: there is one release, tagged `latest`, and every
+# push to main replaces it. Nothing here creates a version tag, and no old
+# release is kept -- a person always gets the latest build, and an old binary
+# refuses every command except `loki update`.
 #
-#   push of a vX.Y.Z tag -> preflight, linux, publish
-#   workflow_dispatch     -> the same, from the tag v<version> named as input
+#   push to main -> build, test, package, replace the `latest` release assets
+#   workflow_dispatch -> the same, for the current main
 #
-# One archive per release: loki-<version>-linux-x86_64.tar.gz, with SHA256SUMS
-# beside it. `loki update` fetches both, hashes the archive against SHA256SUMS
-# and refuses a mismatch before anything on disk is touched, the same rule
-# `tandem update` holds to.
+# The binary is stamped with the commit it was built from (Makefile writes
+# src/stamp.tdm); build.txt in the release carries the same commit and is what
+# every loki invocation compares itself against.
 
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to release, without the leading v (the tag v<version> must already exist)"
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.version || github.ref_name }}
+  group: release-rolling
   cancel-in-progress: false
 
 jobs:
-  preflight:
-    name: Preflight
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      tag: ${{ steps.resolve.outputs.tag }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Resolve the version and tag
-        id: resolve
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then
-            tag="$REF_NAME"
-          else
-            tag="v${INPUT_VERSION#v}"
-          fi
-          version="${tag#v}"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT-[0-9]+)?$'; then
-            echo "::error::'${version}' is not a version of the form X.Y.Z or X.Y.Z-SNAPSHOT-N"
-            exit 1
-          fi
-          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
-          echo "releasing ${tag}"
-
-      - name: Fetch the tag from origin
-        env:
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if ! git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"; then
-            echo "::error::tag ${TAG} does not exist on origin; push the tag first, this workflow never creates one"
-            exit 1
-          fi
-          git log -1 --format='%h %s' "refs/tags/${TAG}^{commit}"
-
-      - name: The tag must be the version in src/main.tdm
-        env:
-          VERSION: ${{ steps.resolve.outputs.version }}
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -euo pipefail
-          declared=$(git show "refs/tags/${TAG}:src/main.tdm" | sed -n 's/^const VERSION = "\(.*\)";$/\1/p' | head -n 1)
-          if [ "$declared" != "$VERSION" ]; then
-            echo "::error::tag ${TAG} releases ${VERSION} but src/main.tdm at that tag says '${declared}'; bump VERSION, commit, then re-tag"
-            exit 1
-          fi
-          echo "VERSION at ${TAG} says ${declared}"
-
-      - name: The tagged commit must be on main
-        env:
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
-          commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
-          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
-            echo "::error::$(git log -1 --format='%h %s' "$commit") is not on main; refusing to release it"
-            exit 1
-          fi
-          echo "$(git log -1 --format='%h %s' "$commit") is on main"
-
-      - name: The release must not exist yet
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::release ${TAG} already exists; publishing again would replace its assets"
-            exit 1
-          fi
-          echo "no release ${TAG} yet"
-
-  linux:
-    name: Linux x86-64
-    needs: preflight
+  build:
+    name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      build: ${{ steps.stamp.outputs.build }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.preflight.outputs.tag }}
           persist-credentials: false
+
+      - name: The build id is this commit
+        id: stamp
+        run: |
+          set -euo pipefail
+          echo "build=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install clang
         run: |
@@ -145,10 +61,21 @@ jobs:
       - name: Build loki
         run: make
 
-      - name: The binary must run before it is packaged
+      - name: The binary names its build and the Tandem floor
+        env:
+          BUILD: ${{ steps.stamp.outputs.build }}
         run: |
           set -euo pipefail
-          ./bin/loki --version
+          out=$(./bin/loki --version)
+          echo "$out"
+          case "$out" in
+            *"(build $BUILD)"*) ;;
+            *) echo "::error::loki --version did not name build $BUILD"; exit 1 ;;
+          esac
+          case "$out" in
+            *"supports tandem >="*) ;;
+            *) echo "::error::loki --version did not state the supported Tandem versions"; exit 1 ;;
+          esac
 
       - name: Unit cases
         run: make unit
@@ -158,35 +85,38 @@ jobs:
 
       - name: Package and checksums
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
+          BUILD: ${{ steps.stamp.outputs.build }}
         run: |
           set -euo pipefail
           mkdir -p dist/package
           install -m 0755 bin/loki dist/package/loki
-          tar -czf "dist/loki-${VERSION}-linux-x86_64.tar.gz" -C dist/package loki
-          tar -tzf "dist/loki-${VERSION}-linux-x86_64.tar.gz"
+          tar -czf dist/loki-linux-x86_64.tar.gz -C dist/package loki
+          tar -tzf dist/loki-linux-x86_64.tar.gz
           work=$(mktemp -d)
-          tar -xzf "dist/loki-${VERSION}-linux-x86_64.tar.gz" -C "$work"
+          tar -xzf dist/loki-linux-x86_64.tar.gz -C "$work"
           out=$("$work/loki" --version)
           case "$out" in
-            *"$VERSION"*) echo "packaged loki answers: $out" ;;
-            *) echo "::error::packaged loki answered '$out', expected it to name $VERSION"; exit 1 ;;
+            *"(build $BUILD)"*) echo "packaged loki answers: $out" ;;
+            *) echo "::error::packaged loki answered '$out', expected build $BUILD"; exit 1 ;;
           esac
-          (cd dist && sha256sum ./*.tar.gz > SHA256SUMS)
+          printf '%s\n' "$BUILD" > dist/build.txt
+          (cd dist && sha256sum loki-linux-x86_64.tar.gz > SHA256SUMS)
           sha256sum --check --strict dist/SHA256SUMS
           cat dist/SHA256SUMS
+          cat dist/build.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
           path: |
-            dist/loki-*.tar.gz
+            dist/loki-linux-x86_64.tar.gz
             dist/SHA256SUMS
+            dist/build.txt
           if-no-files-found: error
 
   publish:
-    name: Publish the release
-    needs: [preflight, linux]
+    name: Replace the rolling release
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -196,27 +126,32 @@ jobs:
           name: release-assets
           path: dist
 
-      - name: Publish
+      - name: Publish `latest`
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-          TAG: ${{ needs.preflight.outputs.tag }}
+          BUILD: ${{ needs.build.outputs.build }}
         run: |
           set -euo pipefail
-          args=()
-          if printf '%s' "$VERSION" | grep -Eq -- '-SNAPSHOT-[0-9]+$'; then
-            args+=(--prerelease)
-          fi
-          gh release create "$TAG" \
-            --title "Loki ${VERSION}" \
-            --notes "$(cat <<NOTES
-          loki ${VERSION}, built from the tag ${TAG}.
+          notes=$(cat <<NOTES
+          Rolling loki build ${BUILD}.
 
-          \`loki-${VERSION}-linux-x86_64.tar.gz\` holds the \`loki\` binary; \`SHA256SUMS\` covers it.
-          \`loki update\` verifies the archive against it and refuses on a mismatch.
+          loki is always the latest release: there is no version to pin and no
+          old release is kept. An old loki binary refuses every command except
+          \`loki update\`, which replaces it with this build.
+
+          \`loki-linux-x86_64.tar.gz\` holds the \`loki\` binary; \`SHA256SUMS\` covers
+          it and \`build.txt\` names the commit. This build supports tandem >= 4.12.0.
           NOTES
-          )" \
-            "${args[@]}" \
-            "dist/loki-${VERSION}-linux-x86_64.tar.gz" \
-            dist/SHA256SUMS
+          )
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt --clobber
+            gh release edit latest --title "loki (rolling)" --notes "$notes" --latest
+          else
+            gh release create latest \
+              --title "loki (rolling)" \
+              --notes "$notes" \
+              --latest \
+              dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt
+          fi
+          gh release view latest

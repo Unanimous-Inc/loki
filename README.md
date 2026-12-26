@@ -18,10 +18,12 @@ loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
+loki update           # replace this loki with the latest rolling release
+loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
-`remove <name>`, `update`, `list`, `verify`.
+`remove <name>`, `refresh`, `list`, `verify`.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
@@ -248,7 +250,7 @@ require = [
 published version of a rolling package, and `loki.lock` records the exact
 version it resolved to at install time (with its url, sha256 and tree), so
 `verify` still answers offline and `install`/`build` reinstall exactly what was
-locked. Only `loki update` moves a rolling dependency on to the catalog's
+locked. Only `loki refresh` moves a rolling dependency on to the catalog's
 highest published version; it leaves pinned dependencies where they are.
 
 **Rolling is experimental and not recommended for production; it is fine for
@@ -273,21 +275,84 @@ fetches every locked requirement whose vendor tree is missing or no longer
 matches the lock.
 
 ```
-$ loki update
+$ loki refresh
      Updated loki.lock: 0 path dependency(ies), 2 locked package(s)
 
 $ loki remove ansi
      Removed ansi
 ```
 
-`update` looks only rolling requirements up in the catalog again, moves each to
-the highest published version, replaces `vendor/<name>` and rewrites the lock;
-a pinned requirement stays at its exact version. `remove <name>` takes a
+`refresh` looks only rolling requirements up in the catalog again, moves each
+to the highest published version, replaces `vendor/<name>` and rewrites the
+lock; a pinned requirement stays at its exact version. `remove <name>` takes a
 registry requirement out of `package.tdm`, deletes its vendor tree, and rewrites
 the lock.
 
-`verify` is still offline: it recomputes each `vendor/<name>` tree digest and
-refuses a tree that was edited after it was fetched.
+`verify` itself is still offline: it recomputes each `vendor/<name>` tree digest
+and refuses a tree that was edited after it was fetched. The only network call
+any command makes before it runs is the rolling-release check below.
+
+## Rolling release: there is no old loki
+
+loki is rolling release and is never pinned. It is a package manager, so a
+security fix has to reach every user once, in the latest build; keeping old
+releases installable would keep the old bug installable too. This build stamps
+the commit it was built from into the binary (`loki --version` prints it, along
+with the Tandem releases it supports). Before answering any command except
+`update`, `help` and `--version`, loki reads `build.txt` from the rolling
+`latest` release:
+
+- same build: the command runs;
+- a different build: loki says so plainly and stops, and `loki update` is the
+  one command it still runs;
+- the release site cannot be reached: the command runs, because an offline box
+  cannot learn that it is old.
+
+```text
+loki: this loki (build bb53d874c164) is out of date: the latest release is build 7e1c9a0f… . Loki is rolling, so no other command runs until you run `loki update`.
+```
+
+`loki update` downloads `loki-<target>.tar.gz` and `SHA256SUMS` from the latest
+release, refuses a checksum mismatch before writing anything, unpacks to a
+staging directory beside the running binary, runs `loki --version` on the staged
+binary, and `rename`s it over itself in one step. There is no version argument:
+`loki update 4.12.0` is refused with "loki is rolling: there is no version to
+pin". The release is the single tag `latest`, replaced on every push to main;
+no versioned loki release is kept. `LOKI_UPDATE_SITE` points the check and the
+update at a mirror or a local fixture.
+
+## Tandem versions
+
+Tandem keeps its releases, and loki manages them the way fnm manages Node:
+
+```
+loki tandem install <version|latest>   # into ~/.loki/tandem/<version>/ (or $LOKI_HOME)
+loki tandem list                       # installed, with default and project markers
+loki tandem use <version>              # write .tandem-version in this project
+loki tandem default <version>          # default for projects without a version file
+loki tandem current                    # what this directory resolves to
+loki tandem uninstall <version>
+```
+
+Selection order for a build is the `TANDEM` environment variable, then
+`.tandem-version` in this directory or the nearest parent, then the default
+file `~/.loki/tandem/default`, then `tandem` on `PATH`. Installs download
+`tandem-<version>-<target>.tar.gz`, check it against the release's
+`SHA256SUMS`, and write a launcher that exports `TANDEM_RUNTIME` beside the
+compiler (the same layout `tandem`'s `install.sh` uses). `LOKI_TANDEM_SITE` and
+`LOKI_TANDEM_API` point the manager at a mirror or a local fixture.
+
+Every Tandem release installs, including ones that predate loki support (before
+4.12.0): they are selectable, and `loki tandem list` and `current` describe
+them. Tandem is rolling release too, like Arch: there is no LTS, and the latest
+Tandem is the supported one. A person may pin an older Tandem in a project for
+their own reasons, but that pin is unsupported. loki's build and package
+commands refuse a Tandem it does not support with a sentence naming the floor
+(4.12.0 today, stated by `loki --version` and the release notes) and the fix:
+
+```text
+loki: selected tandem 4.11.0 is older than the 4.12.0 that this loki supports: releases before 4.12.0 predate the manifest keys and bare imports loki needs. Install a newer one with `loki tandem install latest` and select it with `loki tandem use <version>`.
+```
 
 ## Publishing
 

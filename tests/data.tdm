@@ -6,6 +6,7 @@ import * as mf from "../src/manifest.tdm";
 import * as lock from "../src/lock.tdm";
 import * as u from "../src/util.tdm";
 import * as catalog from "../src/catalog.tdm";
+import * as tc from "../src/toolchain.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -152,4 +153,20 @@ let malformed = "";
 try { catalog.parse("ansi 0.1.0 https://x/a.tgz\n", "index.tdm"); } catch (e) { malformed = String(e); }
 assert(contains(malformed, "index.tdm:1:") && contains(malformed, "expected"), malformed);
 
-println("data: " + String(54) + " assertions ok");
+// --- the Tandem version manager -------------------------------------------
+
+assert(tc.normalizeVersion("v4.13.0") === "4.13.0");
+assert(tc.normalizeVersion(" 4.12.1 ") === "4.12.1");
+let badVersion = "";
+try { tc.normalizeVersion("latest"); } catch (e) { badVersion = String(e); }
+assert(contains(badVersion, "not a Tandem version"), badVersion);
+assert(tc.compare("4.13.0", "4.12.1") > 0);
+assert(tc.supported("4.12.0"));
+assert(tc.supported("4.13.0"));
+assert(!tc.supported("4.11.0"));
+let oldErr = "";
+try { tc.requireSupported("4.11.0"); } catch (e) { oldErr = String(e); }
+assert(contains(oldErr, "older than the 4.12.0") && contains(oldErr, "loki tandem use"), oldErr);
+assert(tc.requireSupported("4.13.0") === undefined);
+
+println("data: " + String(63) + " assertions ok");

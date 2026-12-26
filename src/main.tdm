@@ -7,7 +7,10 @@ import * as cmd from "./commands.tdm";
 import * as mf from "./manifest.tdm";
 import * as publish from "./publish.tdm";
 import * as lock from "./lock.tdm";
+import * as toolchain from "./toolchain.tdm";
+import * as update from "./update.tdm";
 import * as u from "./util.tdm";
+import { BUILD } from "./stamp.tdm";
 
 const VERSION = "0.1.0";
 
@@ -29,9 +32,20 @@ fn usage(): void {
   u.line("  install          resolve requirements from the catalog and write loki.lock");
   u.line("  add <name|path>  add a registry package (pinned, or name@rolling) or a path dependency");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
-  u.line("  update           refresh loki.lock");
+  u.line("  refresh          look every requirement up again and rewrite loki.lock");
   u.line("  list             print the graph in loki.lock");
-  u.line("  verify           recompute every locked tree digest; no network");
+  u.line("  verify           recompute every locked tree digest; apart from the rolling-release check, no network");
+  u.line("");
+  u.line("Tandem versions");
+  u.line("  tandem install <version|latest>  download and install a Tandem release into ~/.loki/tandem");
+  u.line("  tandem list                      installed versions, with the default and project choice");
+  u.line("  tandem use <version>             write .tandem-version in this directory (per project)");
+  u.line("  tandem default <version>         set the default for projects without a version file");
+  u.line("  tandem current                   print the version this directory resolves to");
+  u.line("  tandem uninstall <version>       remove an installed Tandem version");
+  u.line("");
+  u.line("Self-update");
+  u.line("  update           replace this loki with the latest rolling release (no version to pin)");
   u.line("");
   u.line("Publishing");
   u.line("  publish <version>  build the tarball, hash it, and open a catalog pull request");
@@ -48,7 +62,7 @@ fn usage(): void {
   u.line("  --force           rebuild every unit even when its fingerprint matches");
   u.line("  -v, --verbose     print a unit's output when it succeeds too");
   u.line("  -h, --help        this message");
-  u.line("  -V, --version     version");
+  u.line("  -V, --version     version and the Tandem releases this loki supports");
 }
 
 fn defaults(): cmd.Options {
@@ -65,6 +79,7 @@ fn defaults(): cmd.Options {
     force: false,
     verbose: false,
     compiler: "tandem",
+    compilerVersion: "",
     globalInstall: false,
     dryRun: false,
     repo: "",
@@ -102,7 +117,8 @@ async fn main(): number {
     }
     if (word === "-h" || word === "--help") { usage(); return 0; }
     if (word === "-V" || word === "--version") {
-      u.line("loki " + VERSION + " (tandem " + process.versions.tandem + ")");
+      u.line("loki " + VERSION + " (build " + BUILD + ") (tandem " + process.versions.tandem
+        + ") supports tandem >= " + toolchain.TANDEM_MIN);
       return 0;
     }
     if (word === "-v" || word === "--verbose") { opts.verbose = true; continue; }
@@ -137,12 +153,24 @@ async fn main(): number {
   }
 
   if (command.length === 0) { usage(); return 0; }
+  if (command === "help") { usage(); return 0; }
+
+  if (command === "update") { return update.run(BUILD, opts.force, opts.words); }
+
+  // Rolling: an outdated binary answers no command but `update`.
+  update.requireCurrent(BUILD);
+
+  if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
+
+  const picked = toolchain.resolve(opts.dir);
+  opts.compiler = picked.bin;
+  opts.compilerVersion = picked.version;
+  toolchain.requireSupported(picked.version);
 
   if (command === "clean") {
     const root = mf.load(opts.dir);
     return cmd.clean({ root: root, locked: lock.empty(root.catalog), opts: opts });
   }
-  if (command === "help") { usage(); return 0; }
 
   if (command === "publish") {
     if (opts.words.length === 0) { usageError("loki publish needs a version, for example `loki publish 0.2.0`"); }
@@ -151,7 +179,7 @@ async fn main(): number {
   }
 
   if (command === "install") { return cmd.install(cmd.ctxLoose(opts)); }
-  if (command === "update") { return cmd.update(cmd.ctxLoose(opts)); }
+  if (command === "refresh") { return cmd.update(cmd.ctxLoose(opts)); }
   if (command === "add") {
     if (opts.words.length === 0) { usageError("loki add needs a package name or path"); }
     return cmd.add(cmd.ctxLoose(opts), opts.words[0]);
