@@ -5,6 +5,7 @@
 
 import * as cmd from "./commands.tdm";
 import * as mf from "./manifest.tdm";
+import * as publish from "./publish.tdm";
 import * as lock from "./lock.tdm";
 import * as u from "./util.tdm";
 
@@ -32,11 +33,16 @@ fn usage(): void {
   u.line("  list             print the graph in loki.lock");
   u.line("  verify           recompute every locked tree digest; no network");
   u.line("");
+  u.line("Publishing");
+  u.line("  publish <version>  build the tarball, hash it, and open a catalog pull request");
+  u.line("");
   u.line("Options");
   u.line("  --profile <name>  dev (default) or release, or any profile package.tdm names");
   u.line("  --target <name>   build one target");
   u.line("  -j, --jobs <n>    units to build at once (default: one per core)");
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
+  u.line("  --dry-run         with publish: print the tarball, sha256 and lines; send nothing");
+  u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
   u.line("  --use-experimental-global-install");
   u.line("                    install into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("  --force           rebuild every unit even when its fingerprint matches");
@@ -60,6 +66,8 @@ fn defaults(): cmd.Options {
     verbose: false,
     compiler: "tandem",
     globalInstall: false,
+    dryRun: false,
+    repo: "",
     rest: [],
     words: [],
   };
@@ -99,6 +107,7 @@ async fn main(): number {
     }
     if (word === "-v" || word === "--verbose") { opts.verbose = true; continue; }
     if (word === "--locked") { opts.locked = true; continue; }
+    if (word === "--dry-run") { opts.dryRun = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
     if (word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
@@ -108,15 +117,17 @@ async fn main(): number {
       continue;
     }
     if (u.startsWith(word, "-j") && word.length > 2) { opts.jobs = number("-j", word.slice(2)); continue; }
-    if (word === "--profile" || word === "--target" || word === "--dir") {
+    if (word === "--profile" || word === "--target" || word === "--dir" || word === "--repo") {
       if (i >= words.length) { usageError(word + " needs a value"); }
       const value = words[i];
       i = i + 1;
       if (word === "--profile") { opts.profile = value; opts.profileGiven = true; }
       else if (word === "--target") { opts.target = value; }
+      else if (word === "--repo") { opts.repo = value; }
       else { opts.dir = u.clean(value); }
       continue;
     }
+    if (u.startsWith(word, "--repo=")) { opts.repo = word.slice(7); continue; }
     if (u.startsWith(word, "--profile=")) { opts.profile = word.slice(10); opts.profileGiven = true; continue; }
     if (u.startsWith(word, "--target=")) { opts.target = word.slice(9); continue; }
     if (u.startsWith(word, "--jobs=")) { opts.jobs = number("--jobs", word.slice(7)); continue; }
@@ -132,6 +143,12 @@ async fn main(): number {
     return cmd.clean({ root: root, locked: lock.empty(root.catalog), opts: opts });
   }
   if (command === "help") { usage(); return 0; }
+
+  if (command === "publish") {
+    if (opts.words.length === 0) { usageError("loki publish needs a version, for example `loki publish 0.2.0`"); }
+    const root = mf.load(opts.dir);
+    return publish.run(root, { version: opts.words[0], dryRun: opts.dryRun, repo: opts.repo });
+  }
 
   if (command === "install") { return cmd.install(cmd.ctxLoose(opts)); }
   if (command === "update") { return cmd.update(cmd.ctxLoose(opts)); }

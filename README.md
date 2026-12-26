@@ -17,6 +17,7 @@ loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
+loki publish <version>  # build the tarball, hash it, open the catalog pull request
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
@@ -255,6 +256,44 @@ lock.
 
 `verify` is still offline: it recomputes each `vendor/<name>` tree digest and
 refuses a tree that was edited after it was fetched.
+
+## Publishing
+
+A publish is a pull request against the catalog. `loki publish <version>` does
+the whole of it from the package's repository:
+
+```toml
+name   = "demo"
+entry  = "src/lib.tdm"
+source = "octocat/demo"    # the GitHub repository that owns the name
+```
+
+```
+$ loki publish 0.2.0 --dry-run
+     tarball  /tmp/loki-publish-…/demo-0.2.0.tar.gz
+     sha256   …
+     index    demo 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/demo-0.2.0.tar.gz …
+     claim    demo octocat/demo
+     dry run: nothing was sent
+
+$ loki publish 0.2.0
+     Published demo 0.2.0 (demo-0.2.0.tar.gz, sha256 …)
+Opened Unanimous-Inc/packages pull request: https://github.com/Unanimous-Inc/packages/pull/…
+```
+
+It tars `package.tdm`, `src/` and `tests/` at the top level, computes the
+sha256, and — signed in through `gh auth login` (GitHub's device flow) — forks
+`Unanimous-Inc/packages` if needed, commits the tarball to `dist/`, the index
+line to `index.tdm` and (for a new name) the claim `<name> <owner>/<repo>` to
+`claims.tdm` on a branch of the fork, and opens the pull request with the hash
+and `source` filled in. `--repo owner/name` names another catalog; `--dry-run`
+stops after the hash and leaves the tarball in a temporary directory.
+
+It refuses a version already in the index, a manifest without `source`, and a
+name claimed by a different repository (moving a name is an explicit transfer
+pull request). The catalog's CI recomputes the sha256 over the committed
+tarball and verifies the pull request author owns `source`; `Unanimous-Inc/packages`
+`docs/publishing.md` is the full rule.
 
 ## Proof
 
