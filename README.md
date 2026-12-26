@@ -17,6 +17,7 @@ loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
+loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
 loki tandem install | list | use | default | current | uninstall
 ```
@@ -26,7 +27,9 @@ Dependency commands read and write the lockfile: `install`, `add <path>`,
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
-`--force` (rebuild even when current), `-v` (a unit's output when it succeeds).
+`--force` (rebuild even when current), `-v` (a unit's output when it succeeds),
+`--use-experimental-global-install` (install into `$LOKI_PREFIX` instead of the
+project).
 
 ## The manifest
 
@@ -70,6 +73,7 @@ number:
 | `require` | no | `{ name, version }[]` | locked requirements, matched against `loki.lock` |
 | `compiler` | no | string | the compiler version the package expects |
 | `catalog` | no | string | the catalog the lock records |
+| `source` | no | string | the GitHub repository that owns the package name, as `"owner/repo"`; `loki publish` requires it |
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
 | `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
@@ -130,6 +134,11 @@ The first unit of a parallel build runs alone: the compiler caches the runtime
 it links against in one directory shared by every process, and two processes
 that start on a cold cache write the same files at the same time.
 
+`source` is the publisher's ownership claim: a GitHub `owner/repo` slug naming
+the repository the package's source lives in. `loki publish` reads it and the
+catalog's CI checks the pull request author against it; an ordinary build only
+checks the shape.
+
 ## The lockfile
 
 `loki.lock` is what resolution writes and the build reads. Exact versions only,
@@ -178,17 +187,26 @@ guessed at. A consumer writes `import { connect } from "redis"`, or
 `"redis.tdm"`, or `"redis/src/sub.tdm"` for a subpath, never
 `"redis/src/main.tdm"`.
 
-`loki install` copies each package (the root, its path dependencies and every
-locked package) to `$LOKI_PREFIX/lib/<name>/`, which is where the loader reads
-`package.tdm` and follows its `entry`; `$LOKI_PREFIX` defaults to `~/.loki`.
-For a package that declares `bin`, each artefact is copied to
-`$LOKI_PREFIX/apps/<name>/` and symlinked into `$LOKI_PREFIX/bin/`: the first
-under the package's own name, any further one as `<package>-<file>` — and every
-name in `links` is symlinked to the first, so one binary answers to several
-names. `loki list` and `loki verify` print the entry
+Packages are **project-level**: a package is a `package.tdm` in its project,
+and `loki install` installs into that project and nowhere else. Each path
+dependency is copied to `<project>/vendor/<name>/` (a locked package is already
+there from the fetch), which is the `vendor/` directory the loader walks upward
+from the importer and reads `package.tdm` from, following its `entry`. For a
+package that declares `bin`, each artefact is copied to
+`<project>/.loki/apps/<name>/` and symlinked into `<project>/.loki/bin/`: the
+first under the package's own name, any further one as `<package>-<file>` — and
+every name in `links` is symlinked to the first, so one binary answers to
+several names. `loki list` and `loki verify` print the entry
 so you can see what a bare import resolves to, and `verify` fails when an
 installed entry or link is missing or points somewhere else. `loki remove`
 takes the module and every link back out, leaving no dangling name on `PATH`.
+
+A **global** install — modules under `$LOKI_PREFIX/lib/<name>/` and binaries
+under `$LOKI_PREFIX/apps/` and `$LOKI_PREFIX/bin/`, `$LOKI_PREFIX` defaulting to
+`~/.loki` — is experimental and happens only when
+`--use-experimental-global-install` is passed on `install`, `verify` or
+`remove`. Without the flag `LOKI_PREFIX` is not read and nothing is written
+outside the project.
 
 ## The catalog and the registry
 
@@ -303,6 +321,44 @@ commands refuse a Tandem it does not support with a sentence naming the floor
 ```text
 loki: selected tandem 4.11.0 is older than the 4.12.0 that this loki supports: releases before 4.12.0 predate the manifest keys and bare imports loki needs. Install a newer one with `loki tandem install latest` and select it with `loki tandem use <version>`.
 ```
+
+## Publishing
+
+A publish is a pull request against the catalog. `loki publish <version>` does
+the whole of it from the package's repository:
+
+```toml
+name   = "demo"
+entry  = "src/lib.tdm"
+source = "octocat/demo"    # the GitHub repository that owns the name
+```
+
+```
+$ loki publish 0.2.0 --dry-run
+     tarball  /tmp/loki-publish-…/demo-0.2.0.tar.gz
+     sha256   …
+     index    demo 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/demo-0.2.0.tar.gz …
+     claim    demo octocat/demo
+     dry run: nothing was sent
+
+$ loki publish 0.2.0
+     Published demo 0.2.0 (demo-0.2.0.tar.gz, sha256 …)
+Opened Unanimous-Inc/packages pull request: https://github.com/Unanimous-Inc/packages/pull/…
+```
+
+It tars `package.tdm`, `src/` and `tests/` at the top level, computes the
+sha256, and — signed in through `gh auth login` (GitHub's device flow) — forks
+`Unanimous-Inc/packages` if needed, commits the tarball to `dist/`, the index
+line to `index.tdm` and (for a new name) the claim `<name> <owner>/<repo>` to
+`claims.tdm` on a branch of the fork, and opens the pull request with the hash
+and `source` filled in. `--repo owner/name` names another catalog; `--dry-run`
+stops after the hash and leaves the tarball in a temporary directory.
+
+It refuses a version already in the index, a manifest without `source`, and a
+name claimed by a different repository (moving a name is an explicit transfer
+pull request). The catalog's CI recomputes the sha256 over the committed
+tarball and verifies the pull request author owns `source`; `Unanimous-Inc/packages`
+`docs/publishing.md` is the full rule.
 
 ## Proof
 

@@ -243,10 +243,10 @@ else
 fi
 
 "$loki" install >/dev/null 2>&1
-if [ -f "$LOKI_PREFIX/lib/geometry/package.tdm" ] && [ -f "$LOKI_PREFIX/lib/geometry/src/lib.tdm" ]; then
-  ok "install puts a package where a bare import finds it"
+if [ -f vendor/geometry/package.tdm ] && [ -f vendor/geometry/src/lib.tdm ] && [ ! -e "$LOKI_PREFIX/lib/geometry" ]; then
+  ok "install puts a package inside the project at vendor/, never in the global prefix"
 else
-  bad "install left no module under lib/" "$(ls "$LOKI_PREFIX/lib" 2>&1)"
+  bad "install did not stay inside the project" "$(ls -d vendor/geometry "$LOKI_PREFIX/lib/geometry" 2>&1)"
 fi
 
 out=$("$loki" list 2>&1)
@@ -256,13 +256,50 @@ else
   bad "list did not show the entry" "$out"
 fi
 
-rm "$LOKI_PREFIX/lib/geometry/src/lib.tdm"
+rm vendor/geometry/src/lib.tdm
 out=$("$loki" verify 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "lib/geometry is not importable"; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
   ok "verify fails an installed package whose entry is gone"
 else
   bad "verify gave status $status for a module without its entry" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+if [ -f vendor/geometry/src/lib.tdm ]; then
+  ok "install restores the module it found incomplete"
+else
+  bad "install did not restore the module"
+fi
+
+# A global install is experimental and happens only when it is asked for by name.
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$LOKI_PREFIX/lib/geometry/package.tdm" ] && [ -f "$LOKI_PREFIX/lib/app/package.tdm" ]; then
+  ok "install --use-experimental-global-install writes the global prefix, root package included"
+else
+  bad "global install behind the flag gave status $status" "$out"
+fi
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" verify --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify --use-experimental-global-install checks the global prefix"
+else
+  bad "global verify gave status $status" "$out"
+fi
+rm vendor/geometry/src/lib.tdm
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
+  ok "verify without the flag stays on the project"
+else
+  bad "verify without the flag gave status $status" "$out"
+fi
+out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" verify --use-experimental-global-install 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "a broken project copy does not fail the global verify"
+else
+  bad "global verify followed the project copy (status $status)" "$out"
 fi
 "$loki" install >/dev/null 2>&1
 
@@ -319,37 +356,35 @@ fi
 
 # ------------------------------------------------------------------ bin/links
 
-prefix=$work/prefix
-mkdir -p "$prefix"
 (
   cd ../tool || exit 1
   "$loki" build >/dev/null 2>&1 || exit 1
-  LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1 || exit 1
+  "$loki" install >/dev/null 2>&1 || exit 1
 ) || bad "tool did not build and install"
 
-if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
-  ok "install puts both the bin and the link on PATH"
+if [ -L ../tool/.loki/bin/tool ] && [ -L ../tool/.loki/bin/tool-alt ] && [ ! -e "$LOKI_PREFIX/bin/tool" ]; then
+  ok "install puts both the bin and the link inside the project's .loki/bin"
 else
-  bad "install left no links" "$(ls -l "$prefix/bin" 2>&1)"
+  bad "install left no project links" "$(ls -l ../tool/.loki/bin "$LOKI_PREFIX/bin" 2>&1)"
 fi
 
-said=$(cd ../tool && "$prefix/bin/tool-alt" 2>&1)
+said=$(cd ../tool && ./.loki/bin/tool-alt 2>&1)
 if printf '%s' "$said" | grep -q "tool says hello"; then
-  ok "the link runs the installed binary"
+  ok "the project link runs the installed binary"
 else
   bad "the link did not run" "$said"
 fi
 
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+out=$(cd ../tool && "$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 0 ]; then
-  ok "verify accepts the installed links"
+  ok "verify accepts the project's installed links"
 else
   bad "verify refused fresh links (status $status)" "$out"
 fi
 
-rm "$prefix/bin/tool-alt"
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify 2>&1)
+rm ../tool/.loki/bin/tool-alt
+out=$(cd ../tool && "$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "bin/tool-alt is missing"; then
   ok "a missing link fails verify by name"
@@ -357,20 +392,45 @@ else
   bad "verify gave status $status for a missing link" "$out"
 fi
 
-out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install 2>&1)
-if [ -L "$prefix/bin/tool-alt" ]; then
+out=$(cd ../tool && "$loki" install 2>&1)
+if [ -L ../tool/.loki/bin/tool-alt ]; then
   ok "install restores the link it was missing"
 else
   bad "install did not restore the link" "$out"
 fi
 
-LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
-LOKI_PREFIX="$prefix" "$loki" install >/dev/null 2>&1
-LOKI_PREFIX="$prefix" "$loki" remove tool >/dev/null 2>&1
-if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
-  ok "remove leaves no dangling link behind"
+prefix=$work/prefix
+mkdir -p "$prefix"
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" install --use-experimental-global-install 2>&1)
+if [ -L "$prefix/bin/tool" ] && [ -L "$prefix/bin/tool-alt" ]; then
+  ok "the global prefix gets the links only behind --use-experimental-global-install"
 else
-  bad "remove left links behind" "$(ls -l "$prefix/bin" 2>&1)"
+  bad "global install behind the flag left no links" "$out"
+fi
+
+out=$(cd ../tool && LOKI_PREFIX="$prefix" "$loki" verify --use-experimental-global-install 2>&1)
+if [ "$?" -eq 0 ]; then
+  ok "global verify accepts the globally installed links"
+else
+  bad "global verify refused fresh links" "$out"
+fi
+
+LOKI_PREFIX="$prefix" "$loki" add ../tool >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" install --use-experimental-global-install >/dev/null 2>&1
+LOKI_PREFIX="$prefix" "$loki" remove tool --use-experimental-global-install >/dev/null 2>&1
+if [ ! -e "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool" ] && [ ! -L "$prefix/bin/tool-alt" ] && [ ! -d "$prefix/apps/tool" ]; then
+  ok "remove behind the flag leaves no dangling global link behind"
+else
+  bad "remove left global links behind" "$(ls -l "$prefix/bin" 2>&1)"
+fi
+
+"$loki" add ../tool >/dev/null 2>&1
+"$loki" install >/dev/null 2>&1
+"$loki" remove tool >/dev/null 2>&1
+if [ ! -e .loki/bin/tool ] && [ ! -L .loki/bin/tool ] && [ ! -L .loki/bin/tool-alt ] && [ ! -d .loki/apps/tool ] && [ ! -d vendor/tool ]; then
+  ok "remove takes the project's installed links and module back out"
+else
+  bad "remove left project links behind" "$(ls -l .loki/bin vendor 2>&1)"
 fi
 
 # ------------------------------------------------------- the registry: add/install
@@ -671,6 +731,137 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'is not installed'; then
 else
   bad "tandem use 9.9.9 gave status $status" "$out"
 fi
+
+# -------------------------------------------------------------------- publish
+
+mkdir -p "$work/pub/src" "$work/pub/tests"
+printf 'name = "pub"\nentry = "src/lib.tdm"\nsource = "octocat/pub"\ndeps = []\n' > "$work/pub/package.tdm"
+printf 'export fn pub(): number { return 1; }\n' > "$work/pub/src/lib.tdm"
+printf 'assert(1 === 1);\n' > "$work/pub/tests/one.tdm"
+
+out=$(cd "$work/pub" && "$loki" publish 0.2.0 --dry-run 2>&1)
+status=$?
+tarfile=$(printf '%s\n' "$out" | sed -n 's/^ *tarball  //p')
+said=$(printf '%s\n' "$out" | sed -n 's/^ *sha256   //p')
+actual=""
+if [ -n "$tarfile" ] && [ -f "$tarfile" ]; then actual=$(sha256sum "$tarfile" | cut -d' ' -f1); fi
+if [ "$status" -eq 0 ] && [ -n "$said" ] && [ "$said" = "$actual" ]; then
+  ok "publish --dry-run states the sha256 of the tarball it built"
+else
+  bad "publish --dry-run gave status $status, said '$said', file '$actual'" "$out"
+fi
+if printf '%s' "$out" | grep -q "pub 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/pub-0.2.0.tar.gz $actual"; then
+  ok "publish --dry-run prints the index line with the hash filled in"
+else
+  bad "publish --dry-run printed no index line" "$out"
+fi
+if [ -n "$tarfile" ] && tar -tzf "$tarfile" | grep -qx 'package.tdm' && tar -tzf "$tarfile" | grep -qx 'src/lib.tdm'; then
+  ok "publish --dry-run tarball has package.tdm and src/ at the top level"
+else
+  bad "publish --dry-run tarball layout" "$(tar -tzf "$tarfile" 2>&1)"
+fi
+if [ -n "$tarfile" ]; then rm -rf "$(dirname "$tarfile")"; fi
+
+mkdir -p "$work/ghbin" "$work/ghinputs"
+cat > "$work/ghbin/gh" <<'GH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+last=""
+for a in "$@"; do
+  if [ "$last" = "--input" ]; then cp "$a" "$GH_INPUTS/input-$(wc -l < "$GH_LOG").json"; fi
+  last="$a"
+done
+if [ "$1" = "auth" ]; then exit 0; fi
+if [ "$1" = "repo" ]; then printf '%s\n' "$2 ok"; exit 0; fi
+if [ "$1" = "api" ]; then
+  shift
+  case "$1" in
+    user) printf 'octocat\n'; exit 0 ;;
+    repos/octocat/packages) exit 0 ;;
+    repos/octocat/packages/contents/index.tdm*) cat "$GH_INDEX"; exit 0 ;;
+    repos/octocat/packages/contents/claims.tdm*) cat "$GH_CLAIMS"; exit 0 ;;
+    repos/octocat/packages/git/ref/heads/main) printf 'basesha\n'; exit 0 ;;
+    repos/octocat/packages/git/commits/basesha) printf 'basetree\n'; exit 0 ;;
+    repos/octocat/packages/git/blobs) printf 'blob%06d\n' "$(wc -l < "$GH_LOG")"; exit 0 ;;
+    repos/octocat/packages/git/trees) printf 'treesha\n'; exit 0 ;;
+    repos/octocat/packages/git/commits) printf 'commitsha\n'; exit 0 ;;
+    repos/octocat/packages/git/refs) printf 'refs/heads/ok\n'; exit 0 ;;
+    repos/Unanimous-Inc/packages/pulls) printf 'https://github.com/Unanimous-Inc/packages/pull/7\n'; exit 0 ;;
+  esac
+fi
+printf 'stub gh: unexpected %s\n' "$*" >&2
+exit 1
+GH
+chmod +x "$work/ghbin/gh"
+export GH_LOG="$work/gh.log" GH_INPUTS="$work/ghinputs"
+export GH_INDEX="$work/gh-index.tdm" GH_CLAIMS="$work/gh-claims.tdm"
+printf '# index\n' > "$GH_INDEX"
+printf '# claims\n' > "$GH_CLAIMS"
+: > "$GH_LOG"
+
+out=$(cd "$work/pub" && PATH="$work/ghbin:$PATH" "$loki" publish 0.2.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'pull/7' \
+   && grep -q 'repos/Unanimous-Inc/packages/pulls' "$GH_LOG" \
+   && grep -q 'head=octocat:publish/pub-0.2.0' "$GH_LOG"; then
+  ok "publish opens the catalog pull request from a branch of the fork"
+else
+  bad "publish with a stub gh gave status $status" "$out; $(cat "$GH_LOG")"
+fi
+i=0
+for b64 in $(grep 'git/blobs' "$GH_LOG" | sed 's/.*content=//; s/ -q .*//'); do
+  i=$((i + 1))
+  printf '%s' "$b64" | base64 -d > "$work/blob$i" 2>/dev/null
+done
+if grep -q '^pub 0.2.0 https://raw.githubusercontent.com/Unanimous-Inc/packages/main/dist/pub-0.2.0.tar.gz [0-9a-f]\{64\}$' "$work/blob2" 2>/dev/null; then
+  ok "publish puts the index line with the hash in the commit"
+else
+  bad "publish wrote no index line" "$(cat "$work/blob2" 2>/dev/null)"
+fi
+if grep -q '^pub octocat/pub$' "$work/blob3" 2>/dev/null; then
+  ok "publish claims a new name in claims.tdm"
+else
+  bad "publish wrote no claim line" "$(cat "$work/blob3" 2>/dev/null)"
+fi
+if grep -q 'dist/pub-0.2.0.tar.gz' "$work"/ghinputs/*.json 2>/dev/null; then
+  ok "publish adds the tarball to the commit tree"
+else
+  bad "publish tree names no dist file" "$(cat "$work"/ghinputs/*.json 2>/dev/null)"
+fi
+
+mkdir -p "$work/hello/src"
+printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "someone/else"\ndeps = []\n' > "$work/hello/package.tdm"
+printf 'export fn hi(): string { return "hi"; }\n' > "$work/hello/src/lib.tdm"
+printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
+printf '# index\n' > "$GH_INDEX"
+out=$(cd "$work/hello" && PATH="$work/ghbin:$PATH" "$loki" publish 0.1.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'owned by octocat/hello'; then
+  ok "publish refuses a name claimed by another repository"
+else
+  bad "publish claim conflict gave status $status" "$out"
+fi
+
+printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "octocat/hello"\ndeps = []\n' > "$work/hello/package.tdm"
+printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
+printf '# index\nhello 0.1.0 https://x/hello-0.1.0.tar.gz 0000000000000000000000000000000000000000000000000000000000000000\n' > "$GH_INDEX"
+out=$(cd "$work/hello" && PATH="$work/ghbin:$PATH" "$loki" publish 0.1.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'already published'; then
+  ok "publish refuses a version that is already in the index"
+else
+  bad "publish duplicate version gave status $status" "$out"
+fi
+
+printf 'name = "nosrc"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/hello/package.tdm"
+out=$(cd "$work/hello" && "$loki" publish 0.1.0 --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'declares no source'; then
+  ok "publish refuses a manifest with no source"
+else
+  bad "publish without source gave status $status" "$out"
+fi
+
 
 # ----------------------------------------------------------------- the result
 

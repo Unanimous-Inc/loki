@@ -1,0 +1,248 @@
+// `loki publish`: turn a package into a pull request against the catalog.
+//
+// The pull request is the submission: it adds the tarball under dist/, the
+// index line with the sha256, and -- for a new name -- the claim in
+// claims.tdm. The catalog's CI recomputes the hash over the committed bytes
+// and checks that the pull request author owns the source repository the
+// manifest names, so no server stands between the publisher and the catalog.
+
+import { Manifest } from "./manifest.tdm";
+import * as mf from "./manifest.tdm";
+import * as catalog from "./catalog.tdm";
+import * as u from "./util.tdm";
+
+export fn defaultRepo(): string {
+  return "Unanimous-Inc/packages";
+}
+
+export interface PublishOpts {
+  version: string;
+  dryRun: boolean;
+  repo: string;
+}
+
+fn validVersion(v: string): boolean {
+  const parts = v.split(".");
+  if (parts.length !== 3) { return false; }
+  for (const p of parts) {
+    if (p.length === 0) { return false; }
+    for (let i = 0; i < p.length; i++) {
+      if (p[i] < "0" || p[i] > "9") { return false; }
+    }
+  }
+  return true;
+}
+
+fn safeName(n: string): boolean {
+  if (n.length === 0) { return false; }
+  for (let i = 0; i < n.length; i++) {
+    const c = n[i];
+    const live = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    if (!live && c !== "-" && c !== "_" && c !== ".") { return false; }
+  }
+  return true;
+}
+
+fn gh(args: string[], cwd: string): u.Out {
+  return u.capture("gh", args, cwd);
+}
+
+fn ghText(args: string[], cwd: string, what: string): string {
+  const r = gh(args, cwd);
+  if (r.code !== 0) {
+    let detail = r.err.trim();
+    if (detail.length === 0) { detail = r.out.trim(); }
+    if (detail.length === 0) { detail = "gh exited " + String(r.code); }
+    throw new Error(what + ": " + detail);
+  }
+  return r.out.trim();
+}
+
+fn withNewline(text: string): string {
+  if (text.length === 0 || u.endsWith(text, "\n")) { return text; }
+  return text + "\n";
+}
+
+// The source repository a `claims.tdm` line gives `name`, or "" when the name
+// has no line yet.
+export fn claimOf(text: string, name: string): string {
+  const lines = text.split("\n");
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.length === 0 || line[0] === "#") { continue; }
+    const parts = line.split(" ");
+    const words: string[] = [];
+    for (const p of parts) {
+      const w = p.trim();
+      if (w.length > 0) { words.push(w); }
+    }
+    if (words.length === 2 && words[0] === name) { return words[1]; }
+  }
+  return "";
+}
+
+fn blob(fork: string, content: string, cwd: string): string {
+  return ghText([
+    "api", "repos/" + fork + "/git/blobs", "-X", "POST",
+    "-f", "encoding=base64", "-f", "content=" + content, "-q", ".sha",
+  ], cwd, "loki publish: could not write a blob to " + fork);
+}
+
+fn send(root: Manifest, dir: string, repo: string, version: string, distName: string, tarPath: string,
+        sha: string, indexLine: string, claimLine: string, work: string): number {
+  const cwd = dir;
+  const auth = gh(["auth", "status"], cwd);
+  if (auth.code !== 0) {
+    throw new Error("loki publish needs the GitHub CLI signed in: run `gh auth login` (the device flow), then publish again");
+  }
+  const login = ghText(["api", "user", "-q", ".login"], cwd, "loki publish: could not ask GitHub who you are");
+  if (login.length === 0) {
+    throw new Error("loki publish: GitHub did not name the signed-in account");
+  }
+  const home = repo.split("/");
+  const fork = login + "/" + home[1];
+  const existing = gh(["api", "repos/" + fork], cwd);
+  if (existing.code !== 0) {
+    ghText(["repo", "fork", repo, "--clone=false"], cwd, "loki publish: could not fork " + repo);
+  }
+  ghText(["repo", "sync", fork], cwd, "loki publish: could not sync " + fork + " with " + repo);
+
+  const indexNow = ghText([
+    "api", "repos/" + fork + "/contents/index.tdm?ref=main",
+    "-H", "Accept: application/vnd.github.raw",
+  ], cwd, "loki publish: could not read index.tdm from " + fork);
+  let claimsNow = "";
+  const claimsRes = gh([
+    "api", "repos/" + fork + "/contents/claims.tdm?ref=main",
+    "-H", "Accept: application/vnd.github.raw",
+  ], cwd);
+  if (claimsRes.code === 0) { claimsNow = claimsRes.out; }
+
+  const cat = catalog.parse(indexNow, "index.tdm");
+  for (const e of cat.entries) {
+    if (e.name === root.name && e.version === version) {
+      throw new Error("loki publish: " + root.name + " " + version + " is already published in " + repo);
+    }
+  }
+  const claimed = claimOf(claimsNow, root.name);
+  if (claimed.length > 0 && claimed !== root.source) {
+    throw new Error("loki publish: the name " + root.name + " is owned by " + claimed + ", not " + root.source
+      + "; moving a name is the explicit transfer pull request described in docs/publishing.md");
+  }
+  let claimsNext = claimsNow;
+  if (claimed.length === 0) {
+    if (claimsNext.length === 0) {
+      claimsNext = "# The name ledger: the GitHub repository that owns each package name.\n"
+        + "# One line per package name: <name> <owner>/<repo>\n";
+    }
+    claimsNext = withNewline(claimsNext) + claimLine + "\n";
+  }
+  const indexNext = withNewline(indexNow) + indexLine + "\n";
+
+  const baseSha = ghText(["api", "repos/" + fork + "/git/ref/heads/main", "-q", ".object.sha"],
+    cwd, "loki publish: could not read main from " + fork);
+  const baseTree = ghText(["api", "repos/" + fork + "/git/commits/" + baseSha, "-q", ".tree.sha"],
+    cwd, "loki publish: could not read the tree of " + baseSha);
+  const tarBlob = blob(fork, base64.encode(fs.readFile(tarPath)), cwd);
+  const indexBlob = blob(fork, base64.encode(indexNext), cwd);
+  const claimsBlob = blob(fork, base64.encode(claimsNext), cwd);
+
+  const treeJson = "{\"base_tree\":\"" + baseTree + "\",\"tree\":["
+    + "{\"path\":\"dist/" + distName + "\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"" + tarBlob + "\"},"
+    + "{\"path\":\"index.tdm\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"" + indexBlob + "\"},"
+    + "{\"path\":\"claims.tdm\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"" + claimsBlob + "\"}]}";
+  const treeFile = u.join(work, "tree.json");
+  fs.writeFile(treeFile, treeJson);
+  const treeSha = ghText(["api", "repos/" + fork + "/git/trees", "-X", "POST", "--input", treeFile, "-q", ".sha"],
+    cwd, "loki publish: could not write the tree to " + fork);
+
+  const message = "publish " + root.name + " " + version;
+  const commitFile = u.join(work, "commit.json");
+  fs.writeFile(commitFile, "{\"message\":\"" + message + "\",\"tree\":\"" + treeSha
+    + "\",\"parents\":[\"" + baseSha + "\"]}");
+  const commitSha = ghText(["api", "repos/" + fork + "/git/commits", "-X", "POST", "--input", commitFile, "-q", ".sha"],
+    cwd, "loki publish: could not write the commit to " + fork);
+
+  const branch = "publish/" + root.name + "-" + version;
+  ghText([
+    "api", "repos/" + fork + "/git/refs", "-X", "POST",
+    "-f", "ref=refs/heads/" + branch, "-f", "sha=" + commitSha, "-q", ".ref",
+  ], cwd, "loki publish: could not create the branch " + branch + " in " + fork);
+
+  const body = "Publishes " + root.name + " " + version + ".\n\n"
+    + "- source: " + root.source + "\n"
+    + "- tarball: dist/" + distName + "\n"
+    + "- sha256: " + sha + "\n"
+    + "- publisher: @" + login + "\n\n"
+    + "The catalog's CI recomputes the sha256 and verifies @" + login + " owns " + root.source + ".\n";
+  const prUrl = ghText([
+    "api", "repos/" + repo + "/pulls", "-X", "POST",
+    "-f", "title=publish " + root.name + " " + version,
+    "-f", "head=" + login + ":" + branch,
+    "-f", "base=main",
+    "-f", "body=" + body,
+    "-q", ".html_url",
+  ], cwd, "loki publish: could not open the pull request against " + repo);
+
+  fs.rm(work, { recursive: true, force: true });
+  u.eline("     Published " + root.name + " " + version + " (" + distName + ", sha256 " + sha + ")");
+  u.line("Opened " + repo + " pull request: " + prUrl);
+  return 0;
+}
+
+export fn run(root: Manifest, opts: PublishOpts): number {
+  const repo = opts.repo.length > 0 ? opts.repo : defaultRepo();
+  const parts = repo.split("/");
+  if (parts.length !== 2 || parts[0].length === 0 || parts[1].length === 0) {
+    throw new Error("loki publish: the catalog repository must be owner/name, got '" + repo + "'");
+  }
+  const version = opts.version;
+  if (version.length === 0) {
+    throw new Error("loki publish needs a version, for example `loki publish 0.2.0`");
+  }
+  if (!validVersion(version)) {
+    throw new Error("loki publish: version must be X.Y.Z, got '" + version + "'");
+  }
+  if (!safeName(root.name)) {
+    throw new Error("loki publish: package name '" + root.name + "' cannot be a catalog name");
+  }
+  if (root.source.length === 0) {
+    throw new Error("package.tdm: " + root.name + " declares no source; add source = \"owner/repo\" naming the GitHub repository that owns the name");
+  }
+  if (mf.splitSource(root.source).length !== 2) {
+    throw new Error("package.tdm: source must be a GitHub repository as \"owner/repo\", got '" + root.source + "'");
+  }
+
+  const dir = u.abs(root.dir, process.cwd());
+  const work = fs.mkdtemp(u.join(os.tmpdir(), "loki-publish-"));
+  const distName = root.name + "-" + version + ".tar.gz";
+  const tarPath = u.join(work, distName);
+  const tarArgs: string[] = ["-czf", tarPath, "-C", dir, "package.tdm"];
+  if (fs.exists(u.join(dir, "src"))) { tarArgs.push("src"); }
+  if (fs.exists(u.join(dir, "tests"))) { tarArgs.push("tests"); }
+  const tar = u.capture("tar", tarArgs, dir);
+  if (tar.code !== 0) {
+    fs.rm(work, { recursive: true, force: true });
+    throw new Error("loki publish: tar failed: " + tar.err.trim());
+  }
+  const sha = u.digestFile(tarPath);
+  const url = "https://raw.githubusercontent.com/" + repo + "/main/dist/" + distName;
+  const indexLine = root.name + " " + version + " " + url + " " + sha;
+  const claimLine = root.name + " " + root.source;
+
+  if (opts.dryRun) {
+    u.eline("     tarball  " + tarPath);
+    u.eline("     sha256   " + sha);
+    u.eline("     index    " + indexLine);
+    u.eline("     claim    " + claimLine);
+    u.eline("     dry run: nothing was sent; the tarball is at " + tarPath);
+    return 0;
+  }
+
+  try {
+    return send(root, dir, repo, version, distName, tarPath, sha, indexLine, claimLine, work);
+  } catch (e) {
+    fs.rm(work, { recursive: true, force: true });
+    throw e;
+  }
+}
