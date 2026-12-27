@@ -653,6 +653,99 @@ else
   bad "remove left project links behind" "$(ls -l .loki/bin vendor 2>&1)"
 fi
 
+# -------------------------------------------------------------------- clean
+
+mkdir -p "$work/ws/cleanapp/src"
+printf 'name = "cleanapp"\nloki = "loki.toon"\n' > "$work/ws/cleanapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../tool\n' > "$work/ws/cleanapp/loki.toon"
+printf 'println("cleanapp");\n' > "$work/ws/cleanapp/src/main.tdm"
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+if [ -L "$work/ws/cleanapp/.loki/bin/tool" ] && [ -L "$work/ws/cleanapp/.loki/bin/tool-alt" ] \
+   && [ -f "$work/ws/cleanapp/.loki/apps/tool/src-main.bin" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ] \
+   && [ -d "$work/ws/cleanapp/build/dev" ]; then
+  ok "clean fixture has build, links, app binaries and module shims"
+else
+  bad "clean fixture did not install and build" "$(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d "$work/ws/cleanapp/build" ] && [ ! -d "$work/ws/cleanapp/.loki" ] \
+   && [ -f "$work/ws/cleanapp/loki.lock" ] && [ -f "$work/ws/cleanapp/loki.toon" ]; then
+  ok "clean removes build and .loki links, app binaries and module shims"
+else
+  bad "clean left build or .loki behind (status $status)" "$out; $(ls -la "$work/ws/cleanapp" 2>&1)"
+fi
+
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed .loki' \
+   && [ ! -d "$work/ws/cleanapp/.loki" ] && [ ! -d "$work/ws/cleanapp/build" ]; then
+  ok "clean removes .loki when build is already gone"
+else
+  bad "clean with only .loki gave status $status" "$out; $(ls -la "$work/ws/cleanapp" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean'; then
+  ok "clean reports nothing when build and .loki are both absent"
+else
+  bad "clean with nothing gave status $status" "$out"
+fi
+
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" clean --profile dev 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev' \
+   && [ ! -d "$work/ws/cleanapp/build/dev" ] && [ -d "$work/ws/cleanapp/.loki" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ]; then
+  ok "clean --profile removes only that profile's build and leaves .loki alone"
+else
+  bad "clean --profile dev gave status $status" "$out; $(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean --profile release 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean' \
+   && [ -d "$work/ws/cleanapp/.loki" ]; then
+  ok "clean --profile reports nothing when that profile is absent"
+else
+  bad "clean --profile release gave status $status" "$out"
+fi
+
+(cd "$work/ws/cleanapp" && "$loki" clean >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -d "$work/ws/cleanapp/build/dev" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ]; then
+  ok "build after clean recreates the module shims it needs"
+else
+  bad "build after clean gave status $status" "$out; $(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/ws/cleanapp/.loki/bin/tool" ] \
+   && [ -L "$work/ws/cleanapp/.loki/bin/tool-alt" ] \
+   && (cd "$work/ws/cleanapp" && "$loki" verify >/dev/null 2>&1); then
+  ok "install after clean restores the links and verify passes"
+else
+  bad "install after clean gave status $status" "$out; $(ls -la "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd ../tool && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d ../tool/build ] && [ ! -d ../tool/.loki ]; then
+  ok "clean removes the root package's build and .loki links"
+else
+  bad "root package clean gave status $status" "$out; $(ls -la ../tool 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
@@ -1139,6 +1232,7 @@ fi
 
 # ------------------------------------------------ install reconciles changed packages
 
+(cd ../tool && "$loki" build >/dev/null 2>&1)
 mkdir -p "$work/reconcile/src"
 printf 'name = "reconcile"\nloki = "loki.toon"\n' > "$work/reconcile/package.tdm"
 printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  twobin,0.1.0\n' "$port" > "$work/reconcile/loki.toon"

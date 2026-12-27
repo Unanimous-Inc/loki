@@ -15,7 +15,7 @@ loki run              # build a binary target and run it
 loki test             # build and run every test target
 loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
-loki clean            # remove the build directory
+loki clean            # remove build/ and .loki/ (--profile keeps .loki/)
 loki init [name]      # scaffold a package here or in <name> (--lib for a library)
 loki script <name> [args...]  # run a named script from loki.toon
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
@@ -453,6 +453,12 @@ to, and `verify` fails when an installed entry or link is missing or points
 somewhere else. `loki remove` takes the shim and every link back out, leaving
 no dangling name on `PATH`; the store entry stays because another project may
 be using it.
+
+`loki clean` removes `build/` and `.loki/` — the project link farm with its bin
+links, app binaries and module shims — while leaving `loki.lock`, `loki.toon`
+and the shared store untouched. `loki clean --profile <name>` removes only
+`build/<name>` and leaves `.loki/` alone. `loki build` recreates the module
+shims it needs, and `loki install` restores the links.
 
 ```
 $ loki store

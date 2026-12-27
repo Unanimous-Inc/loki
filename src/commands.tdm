@@ -22,6 +22,7 @@ import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as offline from "./offline.tdm";
 import * as sc from "./script.tdm";
+import * as cl from "./clean.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -357,18 +358,21 @@ export async fn bench(ctx: Ctx): f64 {
 
 export fn clean(ctx: Ctx): f64 {
   const base = u.join(ctx.root.dir, "build");
-  if (!fs.exists(base)) {
-    u.eline("loki: nothing to clean");
+  const farm = farmDir(ctx.root);
+  const profileOnly = ctx.opts.profileGiven && ctx.opts.target.length === 0 && ctx.opts.words.length === 0;
+  const p = profileOnly
+    ? cl.plan(ctx.opts.profile, true, fs.exists(u.join(base, ctx.opts.profile)), false)
+    : cl.plan("", false, fs.exists(base), fs.exists(farm));
+  if (cl.nothing(p)) {
+    u.eline(cl.message(p));
     return 0;
   }
-  if (ctx.opts.profileGiven && ctx.opts.target.length === 0 && ctx.opts.words.length === 0) {
-    const one = u.join(base, ctx.opts.profile);
-    if (fs.exists(one)) { fs.rm(one, { recursive: true, force: true }); }
-    u.eline("     Removed build/" + ctx.opts.profile);
-    return 0;
+  if (p.build) {
+    const target = p.profile.length > 0 ? u.join(base, p.profile) : base;
+    fs.rm(target, { recursive: true, force: true });
   }
-  fs.rm(base, { recursive: true, force: true });
-  u.eline("     Removed build");
+  if (p.farm) { fs.rm(farm, { recursive: true, force: true }); }
+  u.eline("     " + cl.message(p));
   return 0;
 }
 

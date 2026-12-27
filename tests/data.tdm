@@ -19,6 +19,7 @@ import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 import * as offline from "../src/offline.tdm";
 import * as script from "../src/script.tdm";
+import * as clean from "../src/clean.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -633,4 +634,20 @@ assert(plain.length === 2 && plain[0] === "-c" && plain[1] === "echo hi", "no ar
 const withArgs = script.argv("echo \"$@\"", ["a", "b"]);
 assert(withArgs.length === 5 && withArgs[0] === "-c" && withArgs[1] === "echo \"$@\"" && withArgs[2] === "loki-script" && withArgs[3] === "a" && withArgs[4] === "b", "args become positional parameters");
 
-println("data: " + String(258) + " assertions ok");
+// --- clean ----------------------------------------------------------------
+
+const cleanBoth = clean.plan("", false, true, true);
+assert(cleanBoth.build && cleanBoth.farm && !clean.nothing(cleanBoth), "full clean removes build and .loki");
+assert(clean.message(cleanBoth) === "Removed build and .loki", clean.message(cleanBoth));
+const cleanBuild = clean.plan("", false, true, false);
+assert(cleanBuild.build && !cleanBuild.farm && clean.message(cleanBuild) === "Removed build", clean.message(cleanBuild));
+const cleanFarm = clean.plan("", false, false, true);
+assert(!cleanBuild.farm && cleanFarm.farm && clean.message(cleanFarm) === "Removed .loki", clean.message(cleanFarm));
+const cleanNone = clean.plan("", false, false, false);
+assert(clean.nothing(cleanNone) && clean.message(cleanNone) === "loki: nothing to clean", clean.message(cleanNone));
+const cleanProfile = clean.plan("dev", true, true, true);
+assert(cleanProfile.build && cleanProfile.profile === "dev" && !cleanProfile.farm && clean.message(cleanProfile) === "Removed build/dev", clean.message(cleanProfile));
+const cleanProfileMissing = clean.plan("dev", true, false, true);
+assert(clean.nothing(cleanProfileMissing) && clean.message(cleanProfileMissing) === "loki: nothing to clean", clean.message(cleanProfileMissing));
+
+println("data: " + String(265) + " assertions ok");

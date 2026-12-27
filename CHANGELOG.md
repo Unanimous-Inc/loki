@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `loki clean` removes `build/` and `.loki/` (bin links, app binaries and
+  module shims) while leaving `loki.lock`, `loki.toon` and the shared store
+  untouched; `loki clean --profile <name>` removes only `build/<name>` and
+  leaves `.loki/` alone.
 - `loki script <name> [args...]` passes arguments after the script name, and
   anything after `--`, to `sh -c` as positional parameters (`$1`, `$@`) without
   rewriting the command string.
