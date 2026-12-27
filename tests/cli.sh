@@ -47,13 +47,22 @@ if (cd "$work/bareprobe" && "$TANDEM" check main.tdm >/dev/null 2>&1); then
   bare_supported=1
 fi
 
+# Start a static file server with every inherited descriptor above stderr
+# closed, so a server left behind by a failed run cannot hold the caller's
+# flock (or any other fd) open.
+serve_dir() {
+  dir=$1
+  port=$2
+  ( cd "$dir" && exec python3 -c 'import os, sys; os.closerange(3, 1024); os.execvp(sys.executable, [sys.executable, "-m", "http.server", sys.argv[1], "--bind", "127.0.0.1"])' "$port" >/dev/null 2>&1 ) &
+}
+
 # Every command checks the rolling release against its own build stamp. Serve a
 # build.txt that names this binary's build; the update cases change it.
 rolling_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 mkdir -p "$work/rolling"
 build_id=$("$loki" --version | sed -n 's/.*(build \([^)]*\)).*/\1/p')
 printf '%s\n' "$build_id" > "$work/rolling/build.txt"
-( cd "$work/rolling" && python3 -m http.server "$rolling_port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+serve_dir "$work/rolling" "$rolling_port"
 rolling_pid=$!
 sleep 1
 export LOKI_UPDATE_SITE="http://127.0.0.1:$rolling_port"
@@ -84,6 +93,29 @@ rebuilt_in() {
 }
 
 ms_between() { echo $(( $2 - $1 )); }
+
+# A server started by this suite must not inherit the caller's lock fd: hold a
+# lock in a subshell, start a server the way the suite does, let the holder
+# exit, and prove the lock is free while the server is still running.
+if command -v flock >/dev/null 2>&1; then
+  probe_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  lockfile="$work/server-lock"
+  (
+    exec 9>"$lockfile"
+    flock 9
+    serve_dir "$work/rolling" "$probe_port"
+    echo $! > "$work/probe.pid"
+  )
+  sleep 1
+  if flock -n "$lockfile" true 2>/dev/null; then
+    ok "the test server does not inherit the caller's lock fd"
+  else
+    bad "the test server inherited the caller's lock fd" "$(ls -l /proc/$(cat "$work/probe.pid")/fd 2>&1)"
+  fi
+  kill "$(cat "$work/probe.pid")" 2>/dev/null
+else
+  skip "the test server does not inherit the caller's lock fd" "flock is not installed"
+fi
 
 # ---------------------------------------------------------------- clean build
 
@@ -545,7 +577,7 @@ locked_version() {
 
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 mkrepo
-( cd "$work/repo" && python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+serve_dir "$work/repo" "$port"
 server_pid=$!
 sleep 1
 printf 'catalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" >> package.tdm
@@ -1080,6 +1112,143 @@ if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^claim   (unclaimed)$'; 
   ok "info treats a missing claims ledger as unclaimed"
 else
   bad "info without claims gave status $status" "$out"
+fi
+
+# ------------------------------------------------------------------- doctor
+
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^ok   compiler' \
+   && printf '%s' "$out" | grep -q '^ok   store' \
+   && printf '%s' "$out" | grep -q '^ok   package' \
+   && printf '%s' "$out" | grep -q '^ok   deps' \
+   && printf '%s' "$out" | grep -q '^ok   lock' \
+   && printf '%s' "$out" | grep -q '^ok   vendor' \
+   && printf '%s' "$out" | grep -q '^ok   links' \
+   && printf '%s' "$out" | grep -q '^ok   modules' \
+   && printf '%s' "$out" | grep -q '^ok   catalog' \
+   && printf '%s' "$out" | grep -q '^doctor: 9 check(s) ok$'; then
+  ok "doctor passes on a healthy project and names every check"
+else
+  bad "doctor on a healthy project gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+rm -rf vendor/liba
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
+   && printf '%s' "$out" | grep -q 'missing from vendor/' \
+   && printf '%s' "$out" | grep -q 'first: liba'; then
+  ok "doctor names a locked package missing from vendor/"
+else
+  bad "doctor with a missing vendor tree gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf '// tampered\n' >> vendor/liba/src/lib.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
+   && printf '%s' "$out" | grep -q 'do not match the lock' \
+   && printf '%s' "$out" | grep -q 'first: liba'; then
+  ok "doctor names a vendor tree that does not match the lock"
+else
+  bad "doctor with a tampered vendor tree gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+"$loki" add toolpkg@0.1.0 >/dev/null 2>&1
+rm -f .loki/bin/toolpkg
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL links' \
+   && printf '%s' "$out" | grep -q 'toolpkg: bin/toolpkg is missing'; then
+  ok "doctor names a missing installed link"
+else
+  bad "doctor with a missing link gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf '// corrupt\n' >> "$LOKI_HOME/store/$hla/src/lib.tdm"
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL store' \
+   && printf '%s' "$out" | grep -q 'corrupt entry'; then
+  ok "doctor names a corrupt store entry"
+else
+  bad "doctor with a corrupt store entry gave status $status" "$out"
+fi
+"$loki" store clean >/dev/null 2>&1
+
+"$loki" remove toolpkg >/dev/null 2>&1
+"$loki" remove liba >/dev/null 2>&1
+
+cp package.tdm package.tdm.before
+sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL lock' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but not locked'; then
+  ok "doctor names a requirement missing from loki.lock"
+else
+  bad "doctor with a stale lock gave status $status" "$out"
+fi
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+
+mv loki.lock loki.lock.hidden
+out=$("$loki" doctor 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL lock' \
+   && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "doctor names a missing loki.lock"
+else
+  bad "doctor with no lock gave status $status" "$out"
+fi
+
+cp package.tdm package.tdm.before
+sed -i 's|^catalog = .*|catalog = "http://127.0.0.1:1/dead.tdm"|' package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL catalog' \
+   && printf '%s' "$out" | grep -q 'Connection refused'; then
+  ok "doctor names an unreachable catalog"
+else
+  bad "doctor with an unreachable catalog gave status $status" "$out"
+fi
+
+printf 'name = "geometry"\nentry = "src/missing.tdm"\ndeps = []\n' > vendor/geometry/package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q 'vendor/geometry is not importable' \
+   && printf '%s' "$out" | grep -q 'src/missing.tdm'; then
+  ok "doctor names an installed module whose entry is missing"
+else
+  bad "doctor with a broken module gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+mkdir -p "$work/emptyproj"
+out=$(cd "$work/emptyproj" && "$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL package' \
+   && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "doctor names a directory with no package.tdm"
+else
+  bad "doctor outside a package gave status $status" "$out"
+fi
+
+out=$(TANDEM=/nonexistent/tandem "$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL compiler'; then
+  ok "doctor names a compiler that cannot be run"
+else
+  bad "doctor with a broken compiler gave status $status" "$out"
 fi
 
 # ------------------------------------------------------ rolling release: update

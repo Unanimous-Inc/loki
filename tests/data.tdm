@@ -8,6 +8,7 @@ import * as u from "../src/util.tdm";
 import * as catalog from "../src/catalog.tdm";
 import * as search from "../src/search.tdm";
 import * as store from "../src/store.tdm";
+import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
 fn parseErr(text: string): string {
@@ -338,4 +339,15 @@ try { store.put(storeRoot, storeKey, storeSrc, "not-a-tree"); } catch (e) { badS
 assert(contains(badStoreTree, "is not a tree digest"), badStoreTree);
 fs.rm(storeRoot, { recursive: true, force: true });
 
-println("data: " + String(111) + " assertions ok");
+// --- doctor ---------------------------------------------------------------
+
+const docChecks = [doctor.check("compiler", true, "4.13.0"), doctor.check("store", false, "1 corrupt entry")];
+assert(doctor.failed(docChecks) === 1);
+const docLines = doctor.lines(docChecks);
+assert(docLines.length === 2 && docLines[0] === "ok   compiler  4.13.0" && docLines[1] === "FAIL store  1 corrupt entry", docLines[0] + " | " + docLines[1]);
+assert(doctor.summary(docChecks) === "doctor: 1 problem(s) in 2 check(s)");
+assert(doctor.summary([doctor.check("compiler", true, "4.13.0")]) === "doctor: 1 check(s) ok");
+assert(doctor.reason(new Error("boom")) === "boom");
+assert(doctor.reason("http: Connection refused\n  at load (x.tdm:1:1)") === "http: Connection refused");
+
+println("data: " + String(117) + " assertions ok");

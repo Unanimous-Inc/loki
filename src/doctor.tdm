@@ -1,0 +1,47 @@
+// `loki doctor`: one check per thing a project depends on, each either ok or a
+// failure whose detail names what is broken and the command that repairs it.
+
+export interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export fn check(name: string, ok: boolean, detail: string): Check {
+  return { name: name, ok: ok, detail: detail };
+}
+
+export fn failed(checks: Check[]): number {
+  let n = 0;
+  for (const c of checks) {
+    if (!c.ok) { n = n + 1; }
+  }
+  return n;
+}
+
+export fn lines(checks: Check[]): string[] {
+  const out: string[] = [];
+  for (const c of checks) {
+    const tag = c.ok ? "ok  " : "FAIL";
+    out.push(tag + " " + c.name + "  " + c.detail);
+  }
+  return out;
+}
+
+export fn summary(checks: Check[]): string {
+  const bad = failed(checks);
+  if (bad === 0) {
+    return "doctor: " + String(checks.length) + " check(s) ok";
+  }
+  return "doctor: " + String(bad) + " problem(s) in " + String(checks.length) + " check(s)";
+}
+
+// The first line of an error, without the "Error: " prefix, so a check detail
+// stays one line even when the runtime attaches a stack trace.
+export fn reason(e: any): string {
+  const text = String(e);
+  const nl = text.indexOf("\n");
+  const first = nl >= 0 ? text.slice(0, nl) : text;
+  if (first.indexOf("Error: ") === 0) { return first.slice(7); }
+  return first;
+}
