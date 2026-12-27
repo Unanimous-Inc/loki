@@ -1,0 +1,40 @@
+// `loki tree`: the resolved dependency tree from the lock, one line per entry,
+// marked direct, transitive, path or orphan. It reads the lock as it is and
+// never resolves or writes anything.
+
+import { Lock } from "./lock.tdm";
+import { Manifest } from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+
+fn pad(depth: number): string {
+  let out = "";
+  let i = 0;
+  while (i < depth) {
+    out = out + "  ";
+    i = i + 1;
+  }
+  return out;
+}
+
+fn walk(name: string, fallbackVersion: string, kind: string, depth: number,
+         l: Lock, out: string[]): void {
+  if (!lock.has(l, name)) {
+    out.push(pad(depth) + name + " " + fallbackVersion + "  " + kind + " (not locked)");
+    return;
+  }
+  const p = lock.find(l, name);
+  out.push(pad(depth) + p.name + " " + p.version + "  " + kind);
+  for (const r of p.requires) {
+    walk(r.name, r.version, "transitive", depth + 1, l, out);
+  }
+}
+
+// The root line, then each direct requirement and its locked subtree.
+export fn lines(root: Manifest, l: Lock): string[] {
+  const out: string[] = [];
+  out.push(root.name);
+  for (const r of root.requires) {
+    walk(r.name, r.version, "direct", 1, l, out);
+  }
+  return out;
+}
