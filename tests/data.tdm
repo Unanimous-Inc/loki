@@ -13,6 +13,7 @@ import * as tree from "../src/tree.tdm";
 import * as lint from "../src/lint.tdm";
 import * as fmt from "../src/fmt.tdm";
 import * as audit from "../src/audit.tdm";
+import * as outdated from "../src/outdated.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -524,4 +525,53 @@ assert(store.staging(stagingRoot).length === 2, "staging lists dot-prefixed entr
 assert(store.staging(stagingRoot)[0] === ".put-y", store.staging(stagingRoot)[0]);
 fs.rm(stagingRoot, { recursive: true, force: true });
 
-println("data: " + String(206) + " assertions ok");
+// --- outdated -------------------------------------------------------------
+
+const outCat = catalog.parse(
+  "hello 0.1.0 https://x/h1.tgz " + "a".repeat(64) + "\n"
+  + "hello 0.3.0 https://x/h3.tgz " + "b".repeat(64) + "\n"
+  + "gizmo 0.2.0 https://x/g2.tgz " + "c".repeat(64) + "\n"
+  + "gizmo 0.3.0 https://x/g3.tgz " + "d".repeat(64) + "\n"
+  + "base 0.1.0 https://x/b1.tgz " + "e".repeat(64) + "\n"
+  + "base 0.2.0 https://x/b2.tgz " + "f".repeat(64) + "\n"
+  + "fresh 0.1.0 https://x/f1.tgz " + "1".repeat(64) + "\n",
+  "https://cat.example/index.tdm");
+const outRoot = manifestFor([mf.req("hello", "0.1.0"), mf.req("gizmo", "rolling")], "https://cat.example/index.tdm", []);
+const outLock = lock.empty("https://cat.example/index.tdm");
+outLock.packages.push(lock.locked("hello", "0.1.0", "https://x/h1.tgz", "a".repeat(64), "t".repeat(64), []));
+outLock.packages.push(lock.locked("gizmo", "0.2.0", "https://x/g2.tgz", "c".repeat(64), "t".repeat(64), []));
+outLock.packages.push(lock.locked("base", "0.1.0", "https://x/b1.tgz", "e".repeat(64), "t".repeat(64), []));
+outLock.packages.push(lock.locked("fresh", "0.1.0", "https://x/f1.tgz", "1".repeat(64), "t".repeat(64), []));
+outLock.packages.push(lock.locked("missing", "0.1.0", "https://x/m1.tgz", "2".repeat(64), "t".repeat(64), []));
+const outRows = outdated.rows(outRoot, outLock, outCat);
+assert(outRows.length === 5, "rows covers every locked package");
+assert(outRows[0].name === "base" && outRows[1].name === "fresh" && outRows[4].name === "missing", "rows sort by name");
+assert(outRows[0].scope === "transitive" && outRows[0].outdated && outRows[0].latest === "0.2.0", "a transitive package compares to latest");
+assert(outRows[1].name === "fresh" && !outRows[1].outdated && outRows[1].latest === "0.1.0", "a current package is not outdated");
+assert(outRows[2].name === "gizmo" && outRows[2].scope === "direct (rolling)" && outRows[2].outdated, "a rolling requirement is marked rolling");
+assert(outRows[3].name === "hello" && outRows[3].scope === "direct (pinned)" && outRows[3].outdated, "a pinned requirement is marked pinned");
+assert(outRows[4].missing && !outRows[4].outdated && outRows[4].latest === "", "a package missing from the catalog is marked missing");
+assert(outdated.outdatedCount(outRows) === 3 && outdated.missingCount(outRows) === 1, "counts separate outdated and missing");
+const outLines = outdated.lines(outRows, false);
+assert(outLines.length === 4, "default lines omit current packages");
+assert(outLines[0] === "base 0.1.0 0.2.0 transitive", outLines[0]);
+assert(outLines[1] === "gizmo 0.2.0 0.3.0 direct (rolling)", outLines[1]);
+assert(outLines[2] === "hello 0.1.0 0.3.0 direct (pinned)", outLines[2]);
+assert(outLines[3] === "missing 0.1.0 - transitive (not in catalog)", outLines[3]);
+const outAll = outdated.lines(outRows, true);
+assert(outAll.length === 5 && outAll[1] === "fresh 0.1.0 0.1.0 transitive", outAll[1]);
+assert(outdated.summary(outRows) === "outdated: 3 package(s) outdated, 1 missing from the catalog", outdated.summary(outRows));
+const outCurrent = lock.empty("");
+outCurrent.packages.push(lock.locked("fresh", "0.1.0", "https://x/f1.tgz", "1".repeat(64), "t".repeat(64), []));
+assert(outdated.summary(outdated.rows(outRoot, outCurrent, outCat)) === "outdated: everything is current", "current summary");
+const outMissing = lock.empty("");
+outMissing.packages.push(lock.locked("missing", "0.1.0", "https://x/m1.tgz", "2".repeat(64), "t".repeat(64), []));
+assert(outdated.summary(outdated.rows(outRoot, outMissing, outCat)) === "outdated: 1 package(s) missing from the catalog", "missing summary");
+const outOnly = lock.empty("");
+outOnly.packages.push(lock.locked("hello", "0.1.0", "https://x/h1.tgz", "a".repeat(64), "t".repeat(64), []));
+assert(outdated.summary(outdated.rows(outRoot, outOnly, outCat)) === "outdated: 1 package(s) outdated", "outdated summary");
+const outJson = outdated.json(outRows, false);
+assert(contains(outJson, "\"name\":\"hello\"") && contains(outJson, "\"outdated\":true") && !contains(outJson, "\"name\":\"fresh\""), outJson);
+assert(contains(outdated.json(outRows, true), "\"name\":\"fresh\""), "json --all includes current packages");
+
+println("data: " + String(226) + " assertions ok");
