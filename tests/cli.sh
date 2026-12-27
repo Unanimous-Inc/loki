@@ -488,6 +488,48 @@ else
   bad "unknown script gave status $status" "$out"
 fi
 
+out=$(cd "$work/scriptapp" && "$loki" script greet world 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hello world" ]; then
+  ok "script passes positional arguments as \$1"
+else
+  bad "script positional argument gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script greet -- world 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hello world" ]; then
+  ok "script passes arguments after -- as \$1"
+else
+  bad "script -- argument gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each one "two words" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qxF '[one]' \
+   && printf '%s\n' "$out" | grep -qxF '[two words]'; then
+  ok "script passes positional arguments as \$@ with quoting intact"
+else
+  bad "script positional \$@ arguments gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each -- one "two words" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qxF '[one]' \
+   && printf '%s\n' "$out" | grep -qxF '[two words]'; then
+  ok "script passes arguments after -- as \$@ with quoting intact"
+else
+  bad "script -- \$@ arguments gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each -- --flag 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "[--flag]" ]; then
+  ok "script passes an option-looking argument after --"
+else
+  bad "script -- --flag gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
