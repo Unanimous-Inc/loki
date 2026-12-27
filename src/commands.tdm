@@ -158,6 +158,10 @@ export fn ensureFarm(m: Manifest, locked: Lock): void {
   }
 }
 
+fn requireOfflineStore(ctx: Ctx): void {
+  if (ctx.opts.offline) { registry.requireStore(ctx.locked); }
+}
+
 fn buildCtx(ctx: Ctx): BuildCtx {
   return {
     root: ctx.root,
@@ -210,6 +214,7 @@ fn saved(ctx: Ctx, plan: Graph): void {
 }
 
 export async fn build(ctx: Ctx): f64 {
+  requireOfflineStore(ctx);
   const t0 = Date.now();
   const work = workFor(ctx, false);
   if (work.stale.length === 0) {
@@ -230,6 +235,7 @@ export async fn build(ctx: Ctx): f64 {
 }
 
 export async fn check(ctx: Ctx): f64 {
+  requireOfflineStore(ctx);
   const t0 = Date.now();
   const work = workFor(ctx, true);
   if (work.stale.length === 0) {
@@ -259,6 +265,7 @@ export async fn run(ctx: Ctx): f64 {
   if (t.kind !== "binary") {
     throw new Error("target '" + target + "' is a " + t.kind + ", and only a binary can be run");
   }
+  requireOfflineStore(ctx);
   const code = await buildTarget(ctx, target);
   if (code !== 0) { return code; }
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
@@ -293,6 +300,7 @@ async fn buildTarget(ctx: Ctx, target: string): f64 {
 
 // Builds every target of a kind, then runs each unit's binary in graph order.
 async fn runKind(ctx: Ctx, kind: string, label: string): f64 {
+  requireOfflineStore(ctx);
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false));
   const targets = g.targetsOfKind(plan, kind);
   if (targets.length === 0) {
