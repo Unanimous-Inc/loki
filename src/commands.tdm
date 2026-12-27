@@ -20,6 +20,7 @@ import * as outdated from "./outdated.tdm";
 import * as init from "./init.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
+import * as offline from "./offline.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -68,6 +69,9 @@ export fn ctxFor(opts: Options): Ctx {
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   if (!lock.exists(opts.dir)) {
+    if (opts.offline) {
+      throw new Error(offline.lockMissing());
+    }
     if (opts.locked) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
     }
@@ -79,6 +83,9 @@ export fn ctxFor(opts: Options): Ctx {
   const current = lock.read(opts.dir);
   const problem = lock.check(root, current, registry.catalogUrl(root));
   if (problem.length > 0) {
+    if (opts.offline) {
+      throw new Error(offline.lockStale(problem));
+    }
     if (opts.locked) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
