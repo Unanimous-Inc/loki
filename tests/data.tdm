@@ -8,6 +8,7 @@ import * as u from "../src/util.tdm";
 import * as catalog from "../src/catalog.tdm";
 import * as search from "../src/search.tdm";
 import * as store from "../src/store.tdm";
+import * as why from "../src/why.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -350,4 +351,27 @@ assert(doctor.summary([doctor.check("compiler", true, "4.13.0")]) === "doctor: 1
 assert(doctor.reason(new Error("boom")) === "boom");
 assert(doctor.reason("http: Connection refused\n  at load (x.tdm:1:1)") === "http: Connection refused");
 
-println("data: " + String(117) + " assertions ok");
+// --- why ------------------------------------------------------------------
+
+const whyDirect = why.chains(goodManifest, goodLock, "a");
+assert(whyDirect.length === 1 && whyDirect[0].length === 1, "a direct requirement is one chain");
+assert(why.chainLines(whyDirect[0])[0] === "app requires a 0.1.0");
+const whyTransitive = why.chains(goodManifest, goodLock, "b");
+assert(whyTransitive.length === 1 && whyTransitive[0].length === 2, "a transitive requirement is a two-step chain");
+const whyLines = why.chainLines(whyTransitive[0]);
+assert(whyLines.length === 2 && whyLines[0] === "app requires a 0.1.0" && whyLines[1] === "a 0.1.0 requires b 0.1.0", whyLines[1]);
+assert(why.chains(goodManifest, goodLock, "z").length === 0, "an unreachable package has no chain");
+const whyTwo = lock.empty("https://cat.example/index.tdm");
+whyTwo.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("base", "0.1.0")]));
+whyTwo.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", [mf.req("base", "0.1.0")]));
+whyTwo.packages.push(lock.locked("base", "0.1.0", "https://x/base.tgz", "cc", "tc", []));
+const whyBoth = why.chains(manifestFor([mf.req("a", "0.1.0"), mf.req("b", "0.1.0")], "https://cat.example/index.tdm", []), whyTwo, "base");
+assert(whyBoth.length === 2, "two requirements give two chains");
+assert(why.chainLines(whyBoth[0])[1] === "a 0.1.0 requires base 0.1.0" && why.chainLines(whyBoth[1])[1] === "b 0.1.0 requires base 0.1.0");
+const whyCycle = lock.empty("");
+whyCycle.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+whyCycle.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", [mf.req("a", "0.1.0")]));
+const whyLoop = why.chains(manifestFor([mf.req("a", "0.1.0")], "", []), whyCycle, "c");
+assert(whyLoop.length === 0, "a cycle does not loop forever");
+
+println("data: " + String(125) + " assertions ok");
