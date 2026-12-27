@@ -555,6 +555,7 @@ export async fn outdatedCmd(opts: Options): f64 {
   const current = lock.read(opts.dir);
   let cat = catalog.parse("", "");
   if (current.packages.length > 0) {
+    if (opts.offline) { throw new Error(offline.network("outdated", "fetch the catalog")); }
     const url = registry.catalogUrl(root);
     try {
       cat = await catalogForOutdated(url);

@@ -203,8 +203,14 @@ async fn main(): f64 {
   if (!opts.offline) { update.requireCurrent(BUILD); }
 
   if (command === "store") { return cmd.store(opts.words); }
-  if (command === "search") { return cmd.searchCmd(opts.dir, opts.words); }
-  if (command === "info") { return cmd.infoCmd(opts.dir, opts.words); }
+  if (command === "search") {
+    if (opts.offline) { throw new Error(offline.network("search", "fetch the catalog")); }
+    return cmd.searchCmd(opts.dir, opts.words);
+  }
+  if (command === "info") {
+    if (opts.offline) { throw new Error(offline.network("info", "fetch the catalog")); }
+    return cmd.infoCmd(opts.dir, opts.words);
+  }
   if (command === "doctor") { return await cmd.doctor(opts); }
   if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "fmt") { return cmd.fmtCmd(opts); }
@@ -213,7 +219,12 @@ async fn main(): f64 {
   if (command === "init") { return cmd.initCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
-  if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
+  if (command === "tandem") {
+    if (opts.offline && opts.words.length > 0 && opts.words[0] === "install") {
+      throw new Error(offline.network("tandem install", "download a Tandem release"));
+    }
+    return toolchain.command(opts.dir, opts.words);
+  }
 
   const picked = toolchain.resolve(opts.dir);
   opts.compiler = picked.bin;
@@ -227,18 +238,26 @@ async fn main(): f64 {
 
   if (command === "publish") {
     if (opts.words.length === 0) { usageError("loki publish needs a version, for example `loki publish 0.2.0`"); }
+    if (opts.offline && !opts.dryRun) {
+      throw new Error(offline.network("publish", "open a pull request"));
+    }
     const root = mf.load(opts.dir);
     return publish.run(root, { version: opts.words[0], dryRun: opts.dryRun, repo: opts.repo });
   }
 
   if (command === "install") { return cmd.install(cmd.ctxLoose(opts)); }
-  if (command === "refresh") { return cmd.update(cmd.ctxLoose(opts)); }
+  if (command === "refresh") {
+    if (opts.offline) { throw new Error(offline.network("refresh", "fetch the catalog")); }
+    return cmd.update(cmd.ctxLoose(opts));
+  }
   if (command === "add") {
     if (opts.words.length === 0) { usageError("loki add needs a package name or path"); }
+    if (opts.offline) { throw new Error(offline.network("add", "resolve dependencies")); }
     return cmd.add(cmd.ctxLoose(opts), opts.words[0]);
   }
   if (command === "remove") {
     if (opts.words.length === 0) { usageError("loki remove needs a name"); }
+    if (opts.offline) { throw new Error(offline.network("remove", "resolve dependencies")); }
     return cmd.remove(cmd.ctxLoose(opts), opts.words[0]);
   }
   const ctx = cmd.ctxFor(opts);
