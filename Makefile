@@ -7,7 +7,7 @@ BUILD  := $(shell git rev-parse HEAD 2>/dev/null || echo dev)
 STAMP  := src/stamp.tdm
 FIXTURES := $(shell find examples/workspace -name '*.tdm' -o -name 'package.tdm')
 
-.PHONY: all test unit cli clean FORCE
+.PHONY: all test unit cli release-check clean FORCE
 
 all: $(LOKI)
 
@@ -25,6 +25,9 @@ unit: $(LOKI)
 
 cli: $(LOKI)
 	sh tests/cli.sh $(LOKI)
+
+release-check: $(LOKI)
+	sh tests/release.sh $(LOKI)
 
 # The fixtures are inputs to the CLI cases, so `make test` reruns when they move.
 tests/cli.sh: $(FIXTURES)

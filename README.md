@@ -489,6 +489,7 @@ Loki is written in tandem and builds itself once a compiler exists:
 ```
 make            # tandem build src/main.tdm -o bin/loki
 make test       # tandem run tests/data.tdm && sh tests/cli.sh bin/loki
+make release-check  # package bin/loki and verify SHA256SUMS the way the release workflow does
 ```
 
 `make` uses the compiler directly only for bootstrapping; `loki build` in this
