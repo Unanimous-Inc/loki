@@ -2277,8 +2277,9 @@ rm -rf "$work/audit-store"
 mkdir -p "$work/auditempty"
 out=$(cd "$work/auditempty" && "$loki" audit 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm'; then
-  ok "audit names a directory with no package.tdm"
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: manifest: no package.tdm in ' \
+   && printf '%s' "$out" | grep -q '^audit: 1 error(s), 0 warning(s)$'; then
+  ok "audit reports a directory with no package.tdm as a finding"
 else
   bad "audit outside a package gave status $status" "$out"
 fi

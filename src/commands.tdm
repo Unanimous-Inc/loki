@@ -469,9 +469,21 @@ export fn lintCmd(opts: Options): f64 {
 
 // `loki audit`: an offline audit of the lockfile, the shared store and the
 // installed link farm. It reports every finding in one run and never resolves,
-// fetches or writes anything.
+// fetches or writes anything. A manifest that cannot load is a finding too, so
+// the command always answers in the audit format.
 export fn auditCmd(opts: Options): f64 {
-  const root = mf.load(opts.dir);
+  try {
+    const root = mf.load(opts.dir);
+    return auditLoaded(root, opts);
+  } catch (e) {
+    const findings: audit.Finding[] = [audit.finding("error", "manifest", doc.reason(e))];
+    for (const line of audit.lines(findings)) { u.line(line); }
+    u.line(audit.summary(findings));
+    return 1;
+  }
+}
+
+fn auditLoaded(root: Manifest, opts: Options): f64 {
   const findings: audit.Finding[] = [];
   let current: Lock = lock.empty(root.catalog);
   let haveLock = false;

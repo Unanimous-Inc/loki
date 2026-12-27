@@ -608,6 +608,8 @@ audit: 0 error(s), 3 warning(s)
 
 It checks:
 
+- **manifest load** — a missing or unreadable `package.tdm`/`loki.toon` is an
+  `error: manifest` finding rather than a bare exception;
 - **lock consistency** — catalog mismatch, every direct and transitive
   requirement present and satisfied, no locked package that nothing requires,
   and path markers that match `deps`;
