@@ -1,0 +1,22 @@
+// The messages `--offline` gives when it refuses to resolve or fetch. Kept
+// together so every command says the same thing and the wording is unit-tested.
+
+export fn lockMissing(): string {
+  return "--offline was given but loki.lock is missing; run `loki install` online first";
+}
+
+export fn lockStale(problem: string): string {
+  return "loki.lock is out of date: " + problem + "; --offline refuses to resolve or fetch";
+}
+
+export fn storeProblem(problem: string): string {
+  return problem + " — --offline will not fetch it; run `loki install` online";
+}
+
+export fn network(command: string, what: string): string {
+  return "loki " + command + ": --offline cannot " + what;
+}
+
+export fn updateRefused(command: string): string {
+  return "loki " + command + ": --offline cannot fetch a release";
+}

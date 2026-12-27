@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `loki --offline` and `loki install --offline` use an existing `loki.lock` and
+  the shared store without network: they skip the rolling-release check, refuse
+  a missing or stale lock and missing or corrupt store entries, and refuse
+  commands that must fetch (`update`, `upgrade`, `refresh`, `add`, `remove`,
+  `search`, `info`, `outdated` with locked packages, `publish` without
+  `--dry-run`, `tandem install`); `doctor --offline` skips its catalog check.
 - `loki init [name]` scaffolds a binary or `--lib` library package with a
   canonical `loki.toon`, source file and `.gitignore`, refusing to overwrite
   existing files.

@@ -20,6 +20,7 @@ import * as outdated from "./outdated.tdm";
 import * as init from "./init.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
+import * as offline from "./offline.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -33,6 +34,7 @@ export interface Options {
   jobs: f64;
   target: string;
   locked: boolean;
+  offline: boolean; // `--offline`: use loki.lock and the store, never the network
   force: boolean;
   verbose: boolean;
   compiler: string;
@@ -67,6 +69,9 @@ export fn ctxFor(opts: Options): Ctx {
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   if (!lock.exists(opts.dir)) {
+    if (opts.offline) {
+      throw new Error(offline.lockMissing());
+    }
     if (opts.locked) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
     }
@@ -78,6 +83,9 @@ export fn ctxFor(opts: Options): Ctx {
   const current = lock.read(opts.dir);
   const problem = lock.check(root, current, registry.catalogUrl(root));
   if (problem.length > 0) {
+    if (opts.offline) {
+      throw new Error(offline.lockStale(problem));
+    }
     if (opts.locked) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
@@ -150,6 +158,10 @@ export fn ensureFarm(m: Manifest, locked: Lock): void {
   }
 }
 
+fn requireOfflineStore(ctx: Ctx): void {
+  if (ctx.opts.offline) { registry.requireStore(ctx.locked); }
+}
+
 fn buildCtx(ctx: Ctx): BuildCtx {
   return {
     root: ctx.root,
@@ -202,6 +214,7 @@ fn saved(ctx: Ctx, plan: Graph): void {
 }
 
 export async fn build(ctx: Ctx): f64 {
+  requireOfflineStore(ctx);
   const t0 = Date.now();
   const work = workFor(ctx, false);
   if (work.stale.length === 0) {
@@ -222,6 +235,7 @@ export async fn build(ctx: Ctx): f64 {
 }
 
 export async fn check(ctx: Ctx): f64 {
+  requireOfflineStore(ctx);
   const t0 = Date.now();
   const work = workFor(ctx, true);
   if (work.stale.length === 0) {
@@ -251,6 +265,7 @@ export async fn run(ctx: Ctx): f64 {
   if (t.kind !== "binary") {
     throw new Error("target '" + target + "' is a " + t.kind + ", and only a binary can be run");
   }
+  requireOfflineStore(ctx);
   const code = await buildTarget(ctx, target);
   if (code !== 0) { return code; }
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
@@ -285,6 +300,7 @@ async fn buildTarget(ctx: Ctx, target: string): f64 {
 
 // Builds every target of a kind, then runs each unit's binary in graph order.
 async fn runKind(ctx: Ctx, kind: string, label: string): f64 {
+  requireOfflineStore(ctx);
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false));
   const targets = g.targetsOfKind(plan, kind);
   if (targets.length === 0) {
@@ -539,6 +555,7 @@ export async fn outdatedCmd(opts: Options): f64 {
   const current = lock.read(opts.dir);
   let cat = catalog.parse("", "");
   if (current.packages.length > 0) {
+    if (opts.offline) { throw new Error(offline.network("outdated", "fetch the catalog")); }
     const url = registry.catalogUrl(root);
     try {
       cat = await catalogForOutdated(url);
@@ -1092,6 +1109,22 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
 
 export fn install(ctx: Ctx): f64 {
   const previous = ctx.locked;
+  if (ctx.opts.offline) {
+    if (!lock.exists(ctx.opts.dir)) {
+      throw new Error(offline.lockMissing());
+    }
+    const problem = lock.check(ctx.root, previous, registry.catalogUrl(ctx.root));
+    if (problem.length > 0) {
+      throw new Error(offline.lockStale(problem));
+    }
+    registry.requireStore(previous);
+    const installed = ctx;
+    installed.locked = previous;
+    withBins(installed, "install");
+    withModules(installed, "install");
+    u.eline("     Installed " + String(previous.packages.length) + " locked package(s) from loki.lock (offline)");
+    return 0;
+  }
   if (ctx.opts.locked) {
     if (!lock.exists(ctx.opts.dir)) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
@@ -1414,9 +1447,13 @@ async fn catalogDetail(url: string): string {
   return String(cat.entries.length) + " entries at " + cat.source;
 }
 
-async fn doctorCatalog(root: Manifest, checks: doc.Check[]): f64 {
+async fn doctorCatalog(root: Manifest, checks: doc.Check[], offlineMode: boolean): f64 {
   if (root.requires.length === 0 && root.catalog.length === 0) {
     checks.push(doc.check("catalog", true, "no registry requirements"));
+    return 0;
+  }
+  if (offlineMode) {
+    checks.push(doc.check("catalog", true, "skipped (--offline)"));
     return 0;
   }
   try {
@@ -1476,7 +1513,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): f64 
   const ctx: Ctx = { root: root, locked: current, opts: opts };
   doctorLinks(ctx, depManifests, checks);
   doctorModules(ctx, depManifests, checks);
-  await doctorCatalog(root, checks);
+  await doctorCatalog(root, checks, opts.offline);
   return 0;
 }
 

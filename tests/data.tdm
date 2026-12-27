@@ -17,6 +17,7 @@ import * as outdated from "../src/outdated.tdm";
 import * as init from "../src/init.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
+import * as offline from "../src/offline.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -608,4 +609,12 @@ let initBadKind = "";
 try { init.plan("/tmp/demo", "demo", "widget"); } catch (e) { initBadKind = String(e); }
 assert(contains(initBadKind, "unknown package kind"), initBadKind);
 
-println("data: " + String(247) + " assertions ok");
+// --- offline --------------------------------------------------------------
+
+assert(offline.lockMissing() === "--offline was given but loki.lock is missing; run `loki install` online first", offline.lockMissing());
+assert(offline.lockStale("deps changed") === "loki.lock is out of date: deps changed; --offline refuses to resolve or fetch", offline.lockStale("deps changed"));
+assert(offline.storeProblem("missing") === "missing — --offline will not fetch it; run `loki install` online", offline.storeProblem("missing"));
+assert(offline.network("search", "fetch the catalog") === "loki search: --offline cannot fetch the catalog", offline.network("search", "fetch the catalog"));
+assert(offline.updateRefused("update") === "loki update: --offline cannot fetch a release", offline.updateRefused("update"));
+
+println("data: " + String(252) + " assertions ok");
