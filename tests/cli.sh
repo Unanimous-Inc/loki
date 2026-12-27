@@ -574,6 +574,19 @@ mkrepo() {
   printf '#!/bin/sh\necho toolpkg two\n' > "$work/repo/toolpkg2/bin/toolpkg"
   chmod +x "$work/repo/toolpkg2/bin/toolpkg"
   ( cd "$work/repo" && tar -czf toolpkg-0.2.0.tar.gz -C toolpkg2 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/twobin1" twobin src/lib.tdm
+  printf 'bin[2]: bin/one,bin/two\n' >> "$work/repo/twobin1/loki.toon"
+  mkdir -p "$work/repo/twobin1/bin"
+  printf '#!/bin/sh\necho twobin one\n' > "$work/repo/twobin1/bin/one"
+  printf '#!/bin/sh\necho twobin two\n' > "$work/repo/twobin1/bin/two"
+  chmod +x "$work/repo/twobin1/bin/one" "$work/repo/twobin1/bin/two"
+  ( cd "$work/repo" && tar -czf twobin-0.1.0.tar.gz -C twobin1 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/twobin2" twobin src/lib.tdm
+  printf 'bin[1]: bin/one\n' >> "$work/repo/twobin2/loki.toon"
+  mkdir -p "$work/repo/twobin2/bin"
+  printf '#!/bin/sh\necho twobin one two\n' > "$work/repo/twobin2/bin/one"
+  chmod +x "$work/repo/twobin2/bin/one"
+  ( cd "$work/repo" && tar -czf twobin-0.2.0.tar.gz -C twobin2 package.tdm loki.toon src bin )
   mkpkg "$work/repo/bad" bad src/lib.tdm
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
   ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm loki.toon src )
@@ -596,6 +609,8 @@ mkrepo() {
   hla=$(sha256sum "$work/repo/liba-0.1.0.tar.gz" | cut -d' ' -f1)
   htp1=$(sha256sum "$work/repo/toolpkg-0.1.0.tar.gz" | cut -d' ' -f1)
   htp2=$(sha256sum "$work/repo/toolpkg-0.2.0.tar.gz" | cut -d' ' -f1)
+  htw1=$(sha256sum "$work/repo/twobin-0.1.0.tar.gz" | cut -d' ' -f1)
+  htw2=$(sha256sum "$work/repo/twobin-0.2.0.tar.gz" | cut -d' ' -f1)
   {
     printf '# test catalog\n'
     printf 'hello 0.1.0 http://127.0.0.1:%s/hello-0.1.0.tar.gz %s\n' "$port" "$h1"
@@ -607,6 +622,8 @@ mkrepo() {
     printf 'liba   0.1.0 http://127.0.0.1:%s/liba-0.1.0.tar.gz %s\n' "$port" "$hla"
     printf 'toolpkg 0.1.0 http://127.0.0.1:%s/toolpkg-0.1.0.tar.gz %s\n' "$port" "$htp1"
     printf 'toolpkg 0.2.0 http://127.0.0.1:%s/toolpkg-0.2.0.tar.gz %s\n' "$port" "$htp2"
+    printf 'twobin 0.1.0 http://127.0.0.1:%s/twobin-0.1.0.tar.gz %s\n' "$port" "$htw1"
+    printf 'twobin 0.2.0 http://127.0.0.1:%s/twobin-0.2.0.tar.gz %s\n' "$port" "$htw2"
     printf 'bad   0.1.0 http://127.0.0.1:%s/bad-0.1.0.tar.gz %s\n' "$port" "0000000000000000000000000000000000000000000000000000000000000000"
     printf 'evil  0.1.0 http://127.0.0.1:%s/evil-0.1.0.tar.gz %s\n' "$port" "$he"
   } > "$work/repo/index.tdm"
