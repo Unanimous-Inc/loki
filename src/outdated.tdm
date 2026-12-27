@@ -51,3 +51,43 @@ export fn rows(root: Manifest, l: Lock, cat: Catalog): Row[] {
   }
   return out;
 }
+
+export fn outdatedCount(items: Row[]): f64 {
+  let n = 0;
+  for (const r of items) {
+    if (r.outdated) { n = n + 1; }
+  }
+  return n;
+}
+
+export fn missingCount(items: Row[]): f64 {
+  let n = 0;
+  for (const r of items) {
+    if (r.missing) { n = n + 1; }
+  }
+  return n;
+}
+
+// One line per outdated or missing package, or every package when `all` is
+// true: `name current latest scope`, with `-` and a note when the catalog does
+// not publish the name.
+export fn lines(items: Row[], all: boolean): string[] {
+  const out: string[] = [];
+  for (const r of items) {
+    if (!all && !r.outdated && !r.missing) { continue; }
+    const latest = r.missing ? "-" : r.latest;
+    let line = r.name + " " + r.current + " " + latest + " " + r.scope;
+    if (r.missing) { line = line + " (not in catalog)"; }
+    out.push(line);
+  }
+  return out;
+}
+
+export fn summary(items: Row[]): string {
+  const o = outdatedCount(items);
+  const m = missingCount(items);
+  if (o === 0 && m === 0) { return "outdated: everything is current"; }
+  if (m === 0) { return "outdated: " + String(o) + " package(s) outdated"; }
+  if (o === 0) { return "outdated: " + String(m) + " package(s) missing from the catalog"; }
+  return "outdated: " + String(o) + " package(s) outdated, " + String(m) + " missing from the catalog";
+}
