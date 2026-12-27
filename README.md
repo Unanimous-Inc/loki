@@ -16,6 +16,7 @@ loki test             # build and run every test target
 loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
+loki init [name]      # scaffold a package here or in <name> (--lib for a library)
 loki script <name>    # run a named script from loki.toon
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
@@ -53,7 +54,8 @@ Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 current), `-v` (a unit's output when it succeeds), `--global` (install into
 `$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
 accepted), `--check` / `--stdout` (with `fmt`), `--strict` (with `audit`:
-treat warnings as failures), `--all` / `--json` (with `outdated`).
+treat warnings as failures), `--all` / `--json` (with `outdated`), `--lib`
+(with `init`: create a library package instead of a binary).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -144,6 +146,24 @@ writes is one `TOON.parse` accepts.
   `-O0` and `release` is `-O3`.
 - **Scripts.** `loki script <name>` runs the command in the package directory
   through `sh -c` with this terminal attached; `loki script` lists them.
+
+## Starting a package
+
+`loki init [name]` scaffolds a package in the current directory (no name) or
+in a new directory `name` (or an explicit path). It writes `package.tdm`, a
+canonical `loki.toon`, `src/main.tdm` (or `src/lib.tdm` with `--lib`) and a
+`.gitignore` for `build/` and `.loki/` when one is not already there:
+
+```
+$ loki init demo
+     created demo in /home/you/demo
+     next: cd /home/you/demo && loki build
+```
+
+`--lib` creates a library package: `entry: src/lib.tdm`, a `library` target
+and an exported `hello` function instead of a top-level `println`. `loki init`
+refuses to overwrite an existing `package.tdm`, `loki.toon` or source file, and
+does not need a compiler.
 
 ## Linting the manifest
 
