@@ -470,17 +470,30 @@ export fn lintCmd(opts: Options): f64 {
   return 0;
 }
 
+// The catalog fetch runs in an async helper so a connection failure, which
+// tandem raises as a panic, crosses an await and becomes catchable here.
+async fn catalogForOutdated(url: string): catalog.Catalog {
+  return catalog.load(url);
+}
+
 // `loki outdated`: compare every locked package with the catalog's latest
 // published version. It reads the manifest and lock as they are and never
 // resolves or writes anything.
-export fn outdatedCmd(opts: Options): f64 {
+export async fn outdatedCmd(opts: Options): f64 {
   const root = mf.load(opts.dir);
   if (!lock.exists(opts.dir)) {
     throw new Error("loki outdated: loki.lock is missing; run `loki install`");
   }
   const current = lock.read(opts.dir);
   let cat = catalog.parse("", "");
-  if (current.packages.length > 0) { cat = catalog.load(registry.catalogUrl(root)); }
+  if (current.packages.length > 0) {
+    const url = registry.catalogUrl(root);
+    try {
+      cat = await catalogForOutdated(url);
+    } catch (e) {
+      throw new Error("loki outdated: could not fetch " + url + ": " + doc.reason(e));
+    }
+  }
   const items = outdated.rows(root, current, cat);
   if (opts.json) {
     u.line(outdated.json(items, opts.all));

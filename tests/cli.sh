@@ -2303,6 +2303,194 @@ else
   bad "audit on the repository gave status $status" "$out"
 fi
 
+# ----------------------------------------------------------------- outdated
+
+mkoutdated() {
+  dir=$1
+  name=$2
+  mkdir -p "$dir/src"
+  printf 'name = "%s"\nloki = "loki.toon"\n' "$name" > "$dir/package.tdm"
+  printf 'entry: src/main.tdm\ndeps: []\n' > "$dir/loki.toon"
+  printf 'println("outdated");\n' > "$dir/src/main.tdm"
+}
+
+rm -rf "$work/outdated-store"
+mkoutdated "$work/outdatedapp" outdatedapp
+printf 'catalog: "http://127.0.0.1:%s/index.tdm"\nrequire[2]{name,version}:\n  hello,0.1.0\n  gizmo,rolling\n' "$port" >> "$work/outdatedapp/loki.toon"
+(cd "$work/outdatedapp" && LOKI_STORE="$work/outdated-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/outdatedapp" && LOKI_STORE="$work/outdated-store" "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q '^hello 0.1.0 0.3.0 direct (pinned)$' \
+   && printf '%s' "$out" | grep -q '^outdated: 1 package(s) outdated$' \
+   && ! printf '%s' "$out" | grep -q '^gizmo '; then
+  ok "outdated lists a pinned package behind the catalog and omits a current rolling one"
+else
+  bad "outdated on outdatedapp gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedapp" && LOKI_STORE="$work/outdated-store" "$loki" outdated --all 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q '^hello 0.1.0 0.3.0 direct (pinned)$' \
+   && printf '%s' "$out" | grep -q '^gizmo 0.3.0 0.3.0 direct (rolling)$' \
+   && printf '%s' "$out" | grep -q '^outdated: 1 package(s) outdated$'; then
+  ok "outdated --all includes current packages"
+else
+  bad "outdated --all gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedapp" && LOKI_STORE="$work/outdated-store" "$loki" outdated --json 2>/dev/null)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows)==1 and rows[0]["name"]=="hello" and rows[0]["current"]=="0.1.0" and rows[0]["latest"]=="0.3.0" and rows[0]["scope"]=="direct (pinned)" and rows[0]["outdated"] is True and rows[0]["missing"] is False'; then
+  ok "outdated --json prints the outdated rows as JSON"
+else
+  bad "outdated --json gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedapp" && LOKI_STORE="$work/outdated-store" "$loki" outdated --all --json 2>/dev/null)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows)==2 and rows[0]["name"]=="gizmo" and rows[1]["name"]=="hello"'; then
+  ok "outdated --all --json includes current packages"
+else
+  bad "outdated --all --json gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdatedfresh" outdatedfresh
+printf 'catalog: "http://127.0.0.1:%s/index.tdm"\nrequire[2]{name,version}:\n  hello,0.3.0\n  gizmo,rolling\n' "$port" >> "$work/outdatedfresh/loki.toon"
+(cd "$work/outdatedfresh" && LOKI_STORE="$work/outdated-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/outdatedfresh" && LOKI_STORE="$work/outdated-store" "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^outdated: everything is current$'; then
+  ok "outdated exits 0 when everything is current"
+else
+  bad "outdated on a current project gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedfresh" && LOKI_STORE="$work/outdated-store" "$loki" outdated --all 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q '^gizmo 0.3.0 0.3.0 direct (rolling)$' \
+   && printf '%s' "$out" | grep -q '^hello 0.3.0 0.3.0 direct (pinned)$' \
+   && printf '%s' "$out" | grep -q '^outdated: everything is current$'; then
+  ok "outdated --all lists every current package"
+else
+  bad "outdated --all on a current project gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedfresh" && LOKI_STORE="$work/outdated-store" "$loki" outdated --json 2>/dev/null)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "[]" ]; then
+  ok "outdated --json prints an empty array when everything is current"
+else
+  bad "outdated --json on a current project gave status $status" "$out"
+fi
+
+out=$(cd "$work/outdatedfresh" && TANDEM=/nonexistent/tandem LOKI_STORE="$work/outdated-store" "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^outdated: everything is current$'; then
+  ok "outdated does not need a compiler"
+else
+  bad "outdated with no compiler gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdatedtrans" outdatedtrans
+printf 'catalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  liba,0.1.0\n' "$port" >> "$work/outdatedtrans/loki.toon"
+(cd "$work/outdatedtrans" && LOKI_STORE="$work/outdated-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/outdatedtrans" && LOKI_STORE="$work/outdated-store" "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q '^base 0.1.0 0.2.0 transitive$' \
+   && printf '%s' "$out" | grep -q '^outdated: 1 package(s) outdated$'; then
+  ok "outdated reports a transitive package behind the catalog"
+else
+  bad "outdated on a transitive package gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdatedmissing" outdatedmissing
+printf 'catalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  ghost,0.1.0\n' "$port" >> "$work/outdatedmissing/loki.toon"
+cat > "$work/outdatedmissing/loki.lock" <<'EOF'
+lockfile = 1
+catalog = "http://127.0.0.1:1/index.tdm"
+
+package "ghost" {
+  version = "0.1.0"
+  url     = "https://x/ghost.tgz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = []
+}
+EOF
+out=$(cd "$work/outdatedmissing" && LOKI_STORE="$work/outdated-store" "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q '^ghost 0.1.0 - direct (pinned) (not in catalog)$' \
+   && printf '%s' "$out" | grep -q '^outdated: 1 package(s) missing from the catalog$'; then
+  ok "outdated reports a locked package missing from the catalog"
+else
+  bad "outdated with a missing catalog package gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdatednolock" outdatednolock
+out=$(cd "$work/outdatednolock" && "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki outdated: loki.lock is missing; run `loki install`'; then
+  ok "outdated names a missing loki.lock"
+else
+  bad "outdated with no lock gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdatednone" outdatednone
+printf 'catalog: "http://127.0.0.1:1/dead.tdm"\n' >> "$work/outdatednone/loki.toon"
+printf 'lockfile = 1\ncatalog = "http://127.0.0.1:1/dead.tdm"\n' > "$work/outdatednone/loki.lock"
+out=$(cd "$work/outdatednone" && "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^outdated: everything is current$'; then
+  ok "outdated does not fetch the catalog when the lock has no packages"
+else
+  bad "outdated with no packages and a dead catalog gave status $status" "$out"
+fi
+out=$(cd "$work/outdatednone" && "$loki" outdated --json 2>/dev/null)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "[]" ]; then
+  ok "outdated --json prints an empty array when the lock has no packages"
+else
+  bad "outdated --json with no packages gave status $status" "$out"
+fi
+
+mkoutdated "$work/outdateddead" outdateddead
+printf 'catalog: "http://127.0.0.1:1/dead.tdm"\nrequire[1]{name,version}:\n  hello,0.1.0\n' >> "$work/outdateddead/loki.toon"
+cat > "$work/outdateddead/loki.lock" <<'EOF'
+lockfile = 1
+catalog = "http://127.0.0.1:1/dead.tdm"
+
+package "hello" {
+  version = "0.1.0"
+  url     = "https://x/hello.tgz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = []
+}
+EOF
+out=$(cd "$work/outdateddead" && "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki outdated: could not fetch http://127.0.0.1:1/dead.tdm' \
+   && printf '%s' "$out" | grep -q 'Connection refused'; then
+  ok "outdated reports an unreachable catalog"
+else
+  bad "outdated with a dead catalog gave status $status" "$out"
+fi
+
+out=$(cd "$here" && "$loki" outdated 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^outdated: everything is current$'; then
+  ok "outdated passes the repository's own lock"
+else
+  bad "outdated on the repository gave status $status" "$out"
+fi
+
+rm -rf "$work/outdated-store"
+
 # --------------------------------------------------------------------- tree
 
 out=$(cd "$work/ws/app" && "$loki" tree 2>&1)

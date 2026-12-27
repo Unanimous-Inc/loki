@@ -197,7 +197,7 @@ async fn main(): f64 {
   if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "fmt") { return cmd.fmtCmd(opts); }
   if (command === "audit") { return cmd.auditCmd(opts); }
-  if (command === "outdated") { return cmd.outdatedCmd(opts); }
+  if (command === "outdated") { return await cmd.outdatedCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
