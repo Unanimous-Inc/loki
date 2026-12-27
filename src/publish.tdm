@@ -229,6 +229,23 @@ export fn run(root: Manifest, opts: PublishOpts): f64 {
   }
   try {
     u.checkTar(tarPath, root.name + " " + version, dir);
+    const listing = u.capture("tar", ["-tzf", tarPath], dir);
+    if (listing.code !== 0) {
+      throw new Error("cannot read the tarball for " + root.name + ": " + listing.err.trim());
+    }
+    let hasManifest = false;
+    let hasToon = false;
+    for (const raw of listing.out.split("\n")) {
+      const entry = raw.trim();
+      if (entry === "package.tdm") { hasManifest = true; }
+      if (entry === toonName) { hasToon = true; }
+    }
+    if (!hasManifest) {
+      throw new Error("loki publish: the tarball for " + root.name + " has no package.tdm at its top level");
+    }
+    if (fs.exists(root.toonFile) && !hasToon) {
+      throw new Error("loki publish: the tarball for " + root.name + " has no " + toonName + " at its top level");
+    }
   } catch (e) {
     fs.rm(work, { recursive: true, force: true });
     throw e;
