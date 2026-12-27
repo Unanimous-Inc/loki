@@ -241,7 +241,8 @@ export fn projectRoot(dir: string): string {
 export fn resolve(dir: string): Picked {
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) {
-    return { bin: env, version: probe(env), source: "TANDEM" };
+    const v = probeOrThrow(env, "TANDEM=" + env);
+    return { bin: env, version: v, source: "TANDEM" };
   }
   const file = findProjectFile(dir);
   if (file.length > 0) {
@@ -492,7 +493,8 @@ fn list(): number {
 fn current(dir: string): number {
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) {
-    u.line(probe(env) + " (TANDEM=" + env + ")");
+    const v = probeOrThrow(env, "TANDEM=" + env);
+    u.line(v + " (TANDEM=" + env + ")");
     return 0;
   }
   const file = findProjectFile(dir);
