@@ -872,6 +872,89 @@ fi
 
 
 
+# ------------------------------------------------------- the content-addressed store
+
+if [ -f "$LOKI_HOME/store/$hla/package.tdm" ] && [ -f "$LOKI_HOME/store/$hla.tree" ] \
+   && [ -f "$LOKI_HOME/store/$hb1/package.tdm" ]; then
+  ok "add populates the content-addressed store for the package and its transitive dependency"
+else
+  bad "add did not populate the store" "$(ls -l "$LOKI_HOME/store" 2>&1)"
+fi
+
+out=$("$loki" store 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "$hla" && printf '%s' "$out" | grep -q ' ok'; then
+  ok "loki store lists the cached packages and their state"
+else
+  bad "loki store gave status $status" "$out"
+fi
+
+mkdir -p "$work/storeapp/src"
+printf 'name = "storeapp"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = [{ name = "liba", version = "0.1.0" }]\n' "$port" > "$work/storeapp/package.tdm"
+printf 'println("storeapp");\n' > "$work/storeapp/src/main.tdm"
+out=$(cd "$work/storeapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/storeapp/vendor/liba/package.tdm" ] && [ -f "$work/storeapp/vendor/base/package.tdm" ]; then
+  ok "install populates the store and vendor for a project"
+else
+  bad "storeapp install gave status $status" "$out"
+fi
+
+mv "$work/repo/liba-0.1.0.tar.gz" "$work/repo/liba-0.1.0.tar.gz.hidden"
+mv "$work/repo/base-0.1.0.tar.gz" "$work/repo/base-0.1.0.tar.gz.hidden"
+rm -rf "$work/storeapp/vendor"
+out=$(cd "$work/storeapp" && "$loki" install --locked 2>&1)
+status=$?
+mv "$work/repo/liba-0.1.0.tar.gz.hidden" "$work/repo/liba-0.1.0.tar.gz"
+mv "$work/repo/base-0.1.0.tar.gz.hidden" "$work/repo/base-0.1.0.tar.gz"
+if [ "$status" -eq 0 ] && [ -f "$work/storeapp/vendor/liba/package.tdm" ] && [ -f "$work/storeapp/vendor/base/package.tdm" ] \
+   && (cd "$work/storeapp" && "$loki" verify >/dev/null 2>&1); then
+  ok "install --locked restores a project from the store with the tarballs unavailable"
+else
+  bad "install --locked from the store gave status $status" "$out"
+fi
+
+printf '// corrupt\n' >> "$LOKI_HOME/store/$hla/src/lib.tdm"
+rm -rf "$work/storeapp/vendor"
+out=$(cd "$work/storeapp" && "$loki" install --locked 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && (cd "$work/storeapp" && "$loki" verify >/dev/null 2>&1) \
+   && ! grep -q 'corrupt' "$LOKI_HOME/store/$hla/src/lib.tdm"; then
+  ok "a corrupt store entry is refused and refetched"
+else
+  bad "corrupt store repair gave status $status" "$out"
+fi
+
+out=$("$loki" store clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed' && ! ls "$LOKI_HOME/store" 2>/dev/null | grep -q "$hla"; then
+  ok "loki store clean removes the cached entries"
+else
+  bad "loki store clean gave status $status" "$out"
+fi
+
+out=$("$loki" store 2>&1)
+if printf '%s' "$out" | grep -q '(empty)'; then
+  ok "loki store reports an empty store after clean"
+else
+  bad "loki store after clean" "$out"
+fi
+
+out=$("$loki" store nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "unknown action 'nope'"; then
+  ok "loki store refuses an unknown action by name"
+else
+  bad "loki store unknown action gave status $status" "$out"
+fi
+
+out=$(LOKI_STORE="$work/custom-store" "$loki" store 2>&1)
+if printf '%s' "$out" | grep -q "$work/custom-store"; then
+  ok "LOKI_STORE overrides the store directory"
+else
+  bad "LOKI_STORE override" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
