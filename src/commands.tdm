@@ -1100,6 +1100,22 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
 
 export fn install(ctx: Ctx): f64 {
   const previous = ctx.locked;
+  if (ctx.opts.offline) {
+    if (!lock.exists(ctx.opts.dir)) {
+      throw new Error(offline.lockMissing());
+    }
+    const problem = lock.check(ctx.root, previous, registry.catalogUrl(ctx.root));
+    if (problem.length > 0) {
+      throw new Error(offline.lockStale(problem));
+    }
+    registry.requireStore(previous);
+    const installed = ctx;
+    installed.locked = previous;
+    withBins(installed, "install");
+    withModules(installed, "install");
+    u.eline("     Installed " + String(previous.packages.length) + " locked package(s) from loki.lock (offline)");
+    return 0;
+  }
   if (ctx.opts.locked) {
     if (!lock.exists(ctx.opts.dir)) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
