@@ -1036,6 +1036,23 @@ else
   bad "install after twobin version change gave status $status" "$out; $(ls -l "$work/reconcile/.loki/bin" "$work/reconcile/.loki/apps/twobin" 2>&1)"
 fi
 
+mkdir -p "$work/reconcilelink/src"
+printf 'name = "reconcilelink"\nloki = "loki.toon"\n' > "$work/reconcilelink/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  toolpkg,0.1.0\n' "$port" > "$work/reconcilelink/loki.toon"
+printf 'println("reconcilelink");\n' > "$work/reconcilelink/src/main.tdm"
+(cd "$work/reconcilelink" && "$loki" install >/dev/null 2>&1)
+sed -i 's/toolpkg,0.1.0/toolpkg,0.2.0/' "$work/reconcilelink/loki.toon"
+out=$(cd "$work/reconcilelink" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/reconcilelink/.loki/bin/toolpkg" ] \
+   && [ -L "$work/reconcilelink/.loki/bin/toolpkg-new" ] \
+   && [ ! -e "$work/reconcilelink/.loki/bin/toolpkg-alt" ] && [ ! -L "$work/reconcilelink/.loki/bin/toolpkg-alt" ] \
+   && grep -q 'toolpkg two' "$work/reconcilelink/.loki/apps/toolpkg/toolpkg"; then
+  ok "install replaces a changed package's links list"
+else
+  bad "install after toolpkg version change gave status $status" "$out; $(ls -l "$work/reconcilelink/.loki/bin" 2>&1)"
+fi
+
 # ------------------------------------------------- hardening the store fetch
 
 evil="$work/evil"
