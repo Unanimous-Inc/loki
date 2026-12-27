@@ -101,6 +101,12 @@ fn commit(rootDir: string, name: string, staging: string): void {
   if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
 }
 
+fn discard(staged: Staged[]): void {
+  for (const s of staged) {
+    if (fs.exists(s.dir)) { fs.rm(s.dir, { recursive: true, force: true }); }
+  }
+}
+
 // Downloads `url`, checks the bytes against `sha256` before writing anything
 // to `vendor/<name>`, unpacks them into a staging directory, and only then
 // swaps the tree into place. When `expectedTree` is non-empty the unpacked
@@ -116,20 +122,20 @@ export fn fetch(rootDir: string, name: string, url: string, sha256: string, expe
 interface Want {
   name: string;
   version: string;   // exact pinned version, or "rolling"
+  by: string;        // the package that requires it, or "" for the project itself
 }
 
-fn replacePackage(out: Lock, item: Locked): void {
-  for (let i = 0; i < out.packages.length; i++) {
-    if (out.packages[i].name === item.name) { out.packages[i] = item; return; }
-  }
-  out.packages.push(item);
+fn requirer(by: string): string {
+  if (by.length === 0) { return "the project"; }
+  return by;
 }
 
 // Resolves every `require` against the catalog, fetching what is missing from
 // `vendor/` and checking its checksum. A pinned requirement keeps exactly the
 // version it names; a rolling one keeps whatever the lock already resolved at
 // install time unless `refresh` (the `update` verb) asks for the catalog's
-// highest published version.
+// highest published version. Two requirements that cannot agree on a version
+// are an error naming both, never a silent overwrite.
 export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
   const url = catalogUrl(root);
   const out = lock.empty(url);
@@ -142,57 +148,72 @@ export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
   let cat = catalog.parse("", url);
   let catLoaded = false;
   const queue: Want[] = [];
-  for (const r of root.requires) { const w: Want = { name: r.name, version: r.version }; queue.push(w); }
+  const chosen: Want[] = [];
+  for (const r of root.requires) { const w: Want = { name: r.name, version: r.version, by: "" }; queue.push(w); }
   let pos = 0;
-  while (pos < queue.length) {
-    const want = queue[pos];
-    pos = pos + 1;
-    if (lock.has(out, want.name)) {
-      const have = lock.find(out, want.name);
-      if (lock.satisfies(want.version, have.version)) { continue; }
-      // A later requirement asks for a different pinned version than the one
-      // resolved; resolve it again below.
-    }
-    const rolling = mf.isRolling(want.version);
-    const prevHas = lock.has(previous, want.name);
-    const prev = prevHas ? lock.find(previous, want.name) : lock.locked("", "", "", "", "", []);
-    let version = "";
-    let src = "";
-    let digest = "";
-    const keepPrev = prevHas && (rolling ? !refresh : prev.version === want.version);
-    if (keepPrev) {
-      version = prev.version;
-      src = prev.url;
-      digest = prev.sha256;
-    } else {
-      if (!catLoaded) { cat = catalog.load(url); catLoaded = true; }
-      const entry = rolling ? catalog.pickLatest(cat, want.name) : catalog.pickExact(cat, want.name, want.version);
-      version = entry.version;
-      src = entry.url;
-      digest = entry.sha256;
-    }
-    const vendored = u.join(root.dir, "vendor/" + want.name);
-    let tree = "";
-    const sameArtifact = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase();
-    const reusable = sameArtifact && fs.exists(u.join(vendored, "package.tdm"))
-      && lock.treeDigest(vendored) === prev.tree;
-    if (reusable) {
-      tree = prev.tree;
-    } else {
-      tree = fetch(root.dir, want.name, src, digest, sameArtifact ? prev.tree : "");
-    }
-    const dep = mf.load(vendored);
-    const bare = lock.locked(want.name, version, src, digest.toLowerCase(), tree, dep.requires);
-    const item = lock.withBins(bare, dep.bins, dep.links);
-    replacePackage(out, item);
-    for (const r of dep.requires) {
-      let known = false;
-      for (const q of queue) {
-        if (q.name === r.name && q.version === r.version) { known = true; break; }
+  const staged: Staged[] = [];
+  try {
+    while (pos < queue.length) {
+      const want = queue[pos];
+      pos = pos + 1;
+      if (lock.has(out, want.name)) {
+        const have = lock.find(out, want.name);
+        if (lock.satisfies(want.version, have.version)) { continue; }
+        let first = want;
+        for (const c of chosen) { if (c.name === want.name) { first = c; break; } }
+        throw new Error("cannot resolve " + want.name + ": " + requirer(first.by) + " requires " + first.version
+          + " but " + requirer(want.by) + " requires " + want.version);
       }
-      if (!known) { const w2: Want = { name: r.name, version: r.version }; queue.push(w2); }
+      const rolling = mf.isRolling(want.version);
+      const prevHas = lock.has(previous, want.name);
+      const prev = prevHas ? lock.find(previous, want.name) : lock.locked("", "", "", "", "", []);
+      let version = "";
+      let src = "";
+      let digest = "";
+      const keepPrev = prevHas && (rolling ? !refresh : prev.version === want.version);
+      if (keepPrev) {
+        version = prev.version;
+        src = prev.url;
+        digest = prev.sha256;
+      } else {
+        if (!catLoaded) { cat = catalog.load(url); catLoaded = true; }
+        const entry = rolling ? catalog.pickLatest(cat, want.name) : catalog.pickExact(cat, want.name, want.version);
+        version = entry.version;
+        src = entry.url;
+        digest = entry.sha256;
+      }
+      const vendored = u.join(root.dir, "vendor/" + want.name);
+      let tree = "";
+      let readDir = vendored;
+      const sameArtifact = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase();
+      const reusable = sameArtifact && fs.exists(u.join(vendored, "package.tdm"))
+        && lock.treeDigest(vendored) === prev.tree;
+      if (reusable) {
+        tree = prev.tree;
+      } else {
+        const s = stage(root.dir, want.name, src, digest, sameArtifact ? prev.tree : "");
+        staged.push(s);
+        tree = s.tree;
+        readDir = s.dir;
+      }
+      const dep = mf.load(readDir);
+      const bare = lock.locked(want.name, version, src, digest.toLowerCase(), tree, dep.requires);
+      const item = lock.withBins(bare, dep.bins, dep.links);
+      out.packages.push(item);
+      chosen.push(want);
+      for (const r of dep.requires) {
+        let known = false;
+        for (const q of queue) {
+          if (q.name === r.name && q.version === r.version && q.by === want.name) { known = true; break; }
+        }
+        if (!known) { const w2: Want = { name: r.name, version: r.version, by: want.name }; queue.push(w2); }
+      }
     }
+  } catch (e) {
+    discard(staged);
+    throw e;
   }
+  for (const s of staged) { commit(root.dir, s.name, s.dir); }
   return out;
 }
 
