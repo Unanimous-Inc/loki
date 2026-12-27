@@ -221,6 +221,21 @@ export fn projectVersion(dir: string): string {
   try { return normalizeVersion(text); } catch (e) { return ""; }
 }
 
+// The directory a project's `.tandem-version` belongs in: the nearest ancestor
+// holding a package.tdm, or `dir` itself when there is no package above it.
+export fn projectRoot(dir: string): string {
+  const start = u.abs(dir, process.cwd());
+  let cur = start;
+  while (true) {
+    if (fs.exists(u.join(cur, "package.tdm"))) { return cur; }
+    if (cur === "/" || cur === ".") { return start; }
+    const parent = u.dir(cur);
+    if (parent === cur) { return start; }
+    cur = parent;
+  }
+  return start;
+}
+
 // Which compiler the build commands use: TANDEM env, then the project file,
 // then the default, then `tandem` on PATH.
 export fn resolve(dir: string): Picked {
@@ -417,7 +432,7 @@ fn use(versionArg: string, dir: string): number {
   if (binaryFor(version).length === 0) {
     throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
   }
-  const at = u.abs(dir, process.cwd());
+  const at = projectRoot(dir);
   fs.mkdir(at, { recursive: true });
   fs.writeFile(u.join(at, ".tandem-version"), version + "\n");
   u.line("using tandem " + version + " in " + at + " (.tandem-version)");
