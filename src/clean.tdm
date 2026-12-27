@@ -1,0 +1,31 @@
+// What `loki clean` removes. A full clean drops both the build directory and
+// the project link farm (`.loki/`: bin links, app binaries and module shims);
+// `--profile` drops only that profile's build directory and leaves the link
+// farm alone.
+
+export interface Plan {
+  build: boolean;
+  profile: string;
+  farm: boolean;
+}
+
+export fn plan(profile: string, profileGiven: boolean, buildExists: boolean, farmExists: boolean): Plan {
+  if (profileGiven) {
+    return { build: buildExists, profile: profile, farm: false };
+  }
+  return { build: buildExists, profile: "", farm: farmExists };
+}
+
+export fn nothing(p: Plan): boolean {
+  return !p.build && !p.farm;
+}
+
+export fn message(p: Plan): string {
+  if (p.build && p.farm) { return "Removed build and .loki"; }
+  if (p.build) {
+    if (p.profile.length > 0) { return "Removed build/" + p.profile; }
+    return "Removed build";
+  }
+  if (p.farm) { return "Removed .loki"; }
+  return "loki: nothing to clean";
+}
