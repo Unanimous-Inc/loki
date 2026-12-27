@@ -55,6 +55,7 @@ fn usage(): void {
   u.line("");
   u.line("Self-update");
   u.line("  update           replace this loki with the latest rolling release (no version to pin)");
+  u.line("  upgrade          same as update: replace this loki with the latest rolling release");
   u.line("");
   u.line("Publishing");
   u.line("  publish <version>  build the tarball, hash it, and open a catalog pull request");
@@ -164,7 +165,7 @@ async fn main(): number {
   if (command.length === 0) { usage(); return 0; }
   if (command === "help") { usage(); return 0; }
 
-  if (command === "update") { return update.run(BUILD, opts.force, opts.words); }
+  if (command === "update" || command === "upgrade") { return update.run(BUILD, opts.force, opts.words); }
 
   // Rolling: an outdated binary answers no command but `update`.
   update.requireCurrent(BUILD);
