@@ -130,7 +130,7 @@ fn knownKey(k: string): boolean {
 // installed package, found the same way the compiler's loader finds one:
 // under $LOKI_PREFIX/lib/<name>, then vendor/<name> or <name> from the package
 // directory upward.
-fn resolveDep(dep: string, dir: string): string {
+export fn resolveDep(dep: string, dir: string): string {
   if (dep.length === 0 || dep[0] === "." || dep[0] === "/" || dep.indexOf("/") >= 0) {
     return u.abs(dep, dir);
   }
