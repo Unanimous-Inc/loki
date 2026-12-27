@@ -19,6 +19,8 @@ loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
+loki upgrade          # same as update: replace this loki with the latest rolling release
+loki why <name>       # explain why a package is in loki.lock and who requires it
 loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
@@ -27,11 +29,12 @@ loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
-`remove <name>`, `refresh`, `list`, `verify`. `loki search` and `loki info`
-read the catalog and its claims ledger; `loki store` shows the shared package
-cache and `loki store clean` empties it; `loki doctor` checks the compiler,
-store, package, path dependencies, lock, vendor trees, links, modules and
-catalog and exits non-zero when any check fails.
+`remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
+and explains which package requires a name and which lock entry pulls it in.
+`loki search` and `loki info` read the catalog and its claims ledger; `loki
+store` shows the shared package cache and `loki store clean` empties it; `loki
+doctor` checks the compiler, store, package, path dependencies, lock, vendor
+trees, links, modules and catalog and exits non-zero when any check fails.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
@@ -194,6 +197,38 @@ transitive packages alike), checks that every installed package's entry is
 where a bare import will look for it, and says every path dependency is *not
 verified*, because a directory being edited is not a fact the lock can hold. It
 makes no network call.
+
+## Why a package is locked
+
+`loki why <name>` reads `package.tdm` and `loki.lock` as they are — it never
+resolves or writes anything — and prints every chain from a direct requirement
+to `name`, then the lock entry that pulls it in:
+
+```
+$ loki why base
+app requires liba 0.1.0
+liba 0.1.0 requires base 0.1.0
+
+base 0.1.0 is locked from https://…/base-0.1.0.tar.gz
+  sha256 9f2c…
+  tree   a71b…
+```
+
+A package required by two direct requirements prints both chains, separated by
+a blank line. A path dependency is explained from `deps` and its `path` marker:
+
+```
+$ loki why geometry
+app deps includes ../geometry
+geometry is a path dependency at ../geometry (/home/you/geometry)
+```
+
+A package that is locked but reachable from no requirement says so
+(`orphan 0.1.0 is locked but nothing requires it`) and still shows its lock
+entry. `loki why` exits 1 and names the fix when `loki.lock` is missing, when
+the name is required in `package.tdm` but not locked, when a path dependency is
+in `deps` but not in the lock, and when the name is not in the lock at all.
+`loki why <root>` names the project itself.
 
 ## Installing: `bin`, `links` and bare imports
 
@@ -420,12 +455,12 @@ security fix has to reach every user once, in the latest build; keeping old
 releases installable would keep the old bug installable too. This build stamps
 the commit it was built from into the binary (`loki --version` prints it, along
 with the Tandem releases it supports). Before answering any command except
-`update`, `help` and `--version`, loki reads `build.txt` from the rolling
-`latest` release:
+`update`, `upgrade`, `help` and `--version`, loki reads `build.txt` from the
+rolling `latest` release:
 
 - same build: the command runs;
-- a different build: loki says so plainly and stops, and `loki update` is the
-  one command it still runs;
+- a different build: loki says so plainly and stops, and `loki update` (or its
+  alias `loki upgrade`) is the one command it still runs;
 - the release site cannot be reached: the command runs, because an offline box
   cannot learn that it is old.
 
@@ -433,16 +468,16 @@ with the Tandem releases it supports). Before answering any command except
 loki: this loki (build bb53d874c164) is out of date: the latest release is build 7e1c9a0f… . Loki is rolling, so no other command runs until you run `loki update`.
 ```
 
-`loki update` downloads `loki-<target>.tar.gz` and `SHA256SUMS` from the latest
-release, refuses a checksum mismatch or a malformed digest before writing
-anything, refuses an archive holding a symlink, hardlink or device node or a
-path outside its directory, unpacks to a staging directory beside the running
-binary, runs `loki --version` on the staged binary, and `rename`s it over itself
-in one step. There is no version argument: `loki update 4.12.0` is refused with
-"loki is rolling: there is no version to pin". The release is the single tag
-`latest`, replaced on every push to main; no versioned loki release is kept.
-`LOKI_UPDATE_SITE` points the check and the update at a mirror or a local
-fixture.
+`loki update` (also spelled `loki upgrade`) downloads `loki-<target>.tar.gz` and
+`SHA256SUMS` from the latest release, refuses a checksum mismatch or a malformed
+digest before writing anything, refuses an archive holding a symlink, hardlink
+or device node or a path outside its directory, unpacks to a staging directory
+beside the running binary, runs `loki --version` on the staged binary, and
+`rename`s it over itself in one step. There is no version argument: `loki update
+4.12.0` and `loki upgrade 4.12.0` are refused with "loki is rolling: there is no
+version to pin". The release is the single tag `latest`, replaced on every push
+to main; no versioned loki release is kept. `LOKI_UPDATE_SITE` points the check
+and the update at a mirror or a local fixture.
 
 ## Tandem versions
 
