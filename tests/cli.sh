@@ -783,6 +783,15 @@ else
   bad "clean --target tests --profile release gave status $status" "$out"
 fi
 
+out=$(cd "$work/ws/app" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "build after clean --target rebuilds that target"
+else
+  bad "build after clean --target gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
