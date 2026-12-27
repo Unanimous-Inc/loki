@@ -2,6 +2,14 @@
 // parameters (`$1`, `$@`) rather than being appended to the command string, so
 // a script with several commands or quoting keeps its meaning.
 
+// Arguments after the script name, then anything after `--`, in that order.
+export fn extraArgs(words: string[], rest: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 1; i < words.length; i++) { out.push(words[i]); }
+  for (const r of rest) { out.push(r); }
+  return out;
+}
+
 export fn argv(run: string, args: string[]): string[] {
   const out: string[] = ["-c", run];
   if (args.length === 0) { return out; }
