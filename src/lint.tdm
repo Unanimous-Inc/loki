@@ -166,6 +166,182 @@ fn lintRequires(root: V, text: string, out: Finding[]): void {
   }
 }
 
+fn lintTargets(dir: string, root: V, text: string, out: Finding[]): void {
+  const node = field(root, "targets");
+  if (node.kind === "none") { return; }
+  if (node.kind !== "arr") {
+    out.push(finding("error", lineAt(text, node.start), "targets must be an array of { name, kind, sources, roots }"));
+    return;
+  }
+  const seen: string[] = [];
+  for (const item of node.items) {
+    if (item.kind !== "obj") {
+      out.push(finding("error", lineAt(text, item.start), "a target must be { name, kind, sources, roots }"));
+      continue;
+    }
+    const tn = strOf(field(item, "name"), "");
+    const label = tn.length > 0 ? tn : "?";
+    const line = lineAt(text, item.start);
+    if (tn.length === 0) {
+      out.push(finding("error", line, "a target needs a name"));
+    } else if (seenName(seen, tn)) {
+      out.push(finding("error", line, "two targets are named '" + tn + "'"));
+    } else {
+      seen.push(tn);
+    }
+    const kind = strOf(field(item, "kind"), "binary");
+    if (kind !== "library" && kind !== "binary" && kind !== "test" && kind !== "benchmark") {
+      out.push(finding("error", line, "target '" + label + "' has kind '" + kind + "', which is not one of: " + mf.kinds()));
+    }
+    let sourceCount = 0;
+    const sourcesNode = field(item, "sources");
+    if (sourcesNode.kind !== "none") {
+      if (sourcesNode.kind !== "arr") {
+        out.push(finding("error", line, "target '" + label + "' sources must be an array of strings"));
+      } else {
+        for (const s of sourcesNode.items) {
+          if (s.kind !== "str") {
+            out.push(finding("error", lineAt(text, s.start), "target '" + label + "' sources must be strings"));
+            continue;
+          }
+          sourceCount = sourceCount + 1;
+          if (!fs.exists(u.join(dir, s.str))) {
+            out.push(finding("error", lineAt(text, s.start), "target '" + label + "' source '" + s.str + "' is not a file in " + dir));
+          }
+        }
+      }
+    }
+    let rootCount = 0;
+    const rootsNode = field(item, "roots");
+    if (rootsNode.kind !== "none") {
+      if (rootsNode.kind !== "arr") {
+        out.push(finding("error", line, "target '" + label + "' roots must be an array of strings"));
+      } else {
+        for (const r of rootsNode.items) {
+          if (r.kind !== "str") {
+            out.push(finding("error", lineAt(text, r.start), "target '" + label + "' roots must be strings"));
+            continue;
+          }
+          rootCount = rootCount + 1;
+          if (!fs.exists(u.join(dir, r.str))) {
+            out.push(finding("error", lineAt(text, r.start), "target '" + label + "' root '" + r.str + "' is not a directory in " + dir));
+          }
+        }
+      }
+    }
+    if (sourceCount === 0 && rootCount === 0) {
+      out.push(finding("error", line, "target '" + label + "' names no sources and no roots"));
+    } else if (kind !== "library" && sourceCount === 0) {
+      out.push(finding("error", line, "target '" + label + "' is a " + kind + " and needs at least one source"));
+    }
+  }
+}
+
+fn lintScripts(root: V, text: string, out: Finding[]): void {
+  const node = field(root, "scripts");
+  if (node.kind === "none") { return; }
+  if (node.kind !== "arr") {
+    out.push(finding("error", lineAt(text, node.start), "scripts must be an array of { name, run }"));
+    return;
+  }
+  const seen: string[] = [];
+  for (const item of node.items) {
+    if (item.kind !== "obj") {
+      out.push(finding("error", lineAt(text, item.start), "a script must be { name, run }"));
+      continue;
+    }
+    const sn = strOf(field(item, "name"), "");
+    const run = strOf(field(item, "run"), "");
+    const line = lineAt(text, item.start);
+    if (sn.length === 0 || run.length === 0) {
+      out.push(finding("error", line, "a script needs a name and a run command"));
+    }
+    if (sn.length > 0) {
+      if (seenName(seen, sn)) {
+        out.push(finding("error", line, "two scripts are named '" + sn + "'"));
+      } else {
+        seen.push(sn);
+      }
+    }
+  }
+}
+
+fn lintProfiles(root: V, text: string, out: Finding[]): void {
+  const node = field(root, "profiles");
+  if (node.kind === "none") { return; }
+  if (node.kind !== "arr") {
+    out.push(finding("error", lineAt(text, node.start), "profiles must be an array of { name, flags }"));
+    return;
+  }
+  const seen: string[] = [];
+  for (const item of node.items) {
+    if (item.kind !== "obj") {
+      out.push(finding("error", lineAt(text, item.start), "a profile must be { name, flags }"));
+      continue;
+    }
+    const pn = strOf(field(item, "name"), "");
+    const label = pn.length > 0 ? pn : "?";
+    const line = lineAt(text, item.start);
+    if (pn.length === 0) {
+      out.push(finding("error", line, "a profile needs a name"));
+    } else if (seenName(seen, pn)) {
+      out.push(finding("error", line, "two profiles are named '" + pn + "'"));
+    } else {
+      seen.push(pn);
+    }
+    const flagsNode = field(item, "flags");
+    if (flagsNode.kind !== "none") {
+      if (flagsNode.kind !== "arr") {
+        out.push(finding("error", line, "profile '" + label + "' flags must be an array of strings"));
+      } else {
+        for (const f of flagsNode.items) {
+          if (f.kind !== "str") {
+            out.push(finding("error", lineAt(text, f.start), "profile '" + label + "' flags must be strings"));
+          }
+        }
+      }
+    }
+  }
+}
+
+fn lintBins(root: V, text: string, out: Finding[]): void {
+  let binCount = 0;
+  const binNode = field(root, "bin");
+  if (binNode.kind !== "none") {
+    if (binNode.kind !== "arr") {
+      out.push(finding("error", lineAt(text, binNode.start), "bin must be an array of strings"));
+    } else {
+      for (const item of binNode.items) {
+        if (item.kind !== "str" || item.str.length === 0) {
+          out.push(finding("error", lineAt(text, item.start), "bin entries must be non-empty strings"));
+        } else {
+          binCount = binCount + 1;
+        }
+      }
+    }
+  }
+  const linksNode = field(root, "links");
+  if (linksNode.kind === "none") { return; }
+  if (linksNode.kind !== "arr") {
+    out.push(finding("error", lineAt(text, linksNode.start), "links must be an array of strings"));
+    return;
+  }
+  let linkCount = 0;
+  for (const item of linksNode.items) {
+    if (item.kind !== "str" || item.str.length === 0) {
+      out.push(finding("error", lineAt(text, item.start), "links entries must be non-empty strings"));
+      continue;
+    }
+    linkCount = linkCount + 1;
+    if (item.str.indexOf("/") >= 0) {
+      out.push(finding("error", lineAt(text, item.start), "link name '" + item.str + "' must be a bare name"));
+    }
+  }
+  if (linkCount > 0 && binCount === 0) {
+    out.push(finding("error", lineAt(text, linksNode.start), "links name a binary that `bin` does not declare"));
+  }
+}
+
 fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
   const out: Finding[] = [];
   const root = doc.root;
@@ -228,6 +404,10 @@ fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
 
   lintDeps(dir, root, text, out);
   lintRequires(root, text, out);
+  lintTargets(dir, root, text, out);
+  lintScripts(root, text, out);
+  lintProfiles(root, text, out);
+  lintBins(root, text, out);
 
   if (out.length === 0) {
     try {
