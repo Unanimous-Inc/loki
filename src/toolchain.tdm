@@ -240,9 +240,10 @@ export fn projectRoot(dir: string): string {
 // then the default, then `tandem` on PATH.
 export fn resolve(dir: string): Picked {
   const env = os.getenv("TANDEM");
-  if (env !== undefined && env.length > 0) {
-    const v = probeOrThrow(env, "TANDEM=" + env);
-    return { bin: env, version: v, source: "TANDEM" };
+  const fromEnv = env !== undefined ? env : "";
+  if (fromEnv.length > 0) {
+    const v = probeOrThrow(fromEnv, "TANDEM=" + fromEnv);
+    return { bin: fromEnv, version: v, source: "TANDEM" };
   }
   const file = findProjectFile(dir);
   if (file.length > 0) {
