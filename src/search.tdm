@@ -3,6 +3,7 @@
 
 import { Catalog } from "./catalog.tdm";
 import * as catalog from "./catalog.tdm";
+import * as publish from "./publish.tdm";
 
 export fn matches(name: string, term: string): boolean {
   if (term.length === 0) { return true; }
@@ -22,12 +23,22 @@ export fn names(cat: Catalog, term: string): string[] {
   return out;
 }
 
-// One line per matching package: `name latest-version`.
-export fn searchLines(cat: Catalog, term: string): string[] {
+// The claims ledger lives beside the catalog: `.../index.tdm` -> `.../claims.tdm`.
+export fn claimsUrl(catalogUrl: string): string {
+  const slash = catalogUrl.lastIndexOf("/");
+  if (slash < 0) { return "claims.tdm"; }
+  return catalogUrl.slice(0, slash + 1) + "claims.tdm";
+}
+
+// One line per matching package: `name latest-version claim` (or `-` when the
+// ledger has no claim for it).
+export fn searchLines(cat: Catalog, claims: string, term: string): string[] {
   const out: string[] = [];
   for (const name of names(cat, term)) {
     const latest = catalog.pickLatest(cat, name);
-    out.push(name + " " + latest.version);
+    const claim = publish.claimOf(claims, name);
+    out.push(name + " " + latest.version + " " + (claim.length > 0 ? claim : "-"));
   }
   return out;
 }
+
