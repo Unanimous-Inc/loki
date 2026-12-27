@@ -1010,6 +1010,32 @@ else
   bad "duplicate package blocks gave status $status" "$out"
 fi
 
+# ------------------------------------------------ install reconciles changed packages
+
+mkdir -p "$work/reconcile/src"
+printf 'name = "reconcile"\nloki = "loki.toon"\n' > "$work/reconcile/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  twobin,0.1.0\n' "$port" > "$work/reconcile/loki.toon"
+printf 'println("reconcile");\n' > "$work/reconcile/src/main.tdm"
+(cd "$work/reconcile" && "$loki" install >/dev/null 2>&1)
+if [ -L "$work/reconcile/.loki/bin/twobin" ] && [ -L "$work/reconcile/.loki/bin/twobin-two" ] \
+   && [ -f "$work/reconcile/.loki/apps/twobin/one" ] && [ -f "$work/reconcile/.loki/apps/twobin/two" ]; then
+  ok "install puts both binaries of a two-bin package in place"
+else
+  bad "two-bin install left the wrong links or apps" "$(ls -l "$work/reconcile/.loki/bin" "$work/reconcile/.loki/apps/twobin" 2>&1)"
+fi
+
+sed -i 's/twobin,0.1.0/twobin,0.2.0/' "$work/reconcile/loki.toon"
+out=$(cd "$work/reconcile" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/reconcile/.loki/bin/twobin" ] \
+   && [ ! -e "$work/reconcile/.loki/bin/twobin-two" ] && [ ! -L "$work/reconcile/.loki/bin/twobin-two" ] \
+   && [ -f "$work/reconcile/.loki/apps/twobin/one" ] && [ ! -e "$work/reconcile/.loki/apps/twobin/two" ] \
+   && (cd "$work/reconcile" && "$loki" verify >/dev/null 2>&1); then
+  ok "install drops a changed package's stale bin link and app binary"
+else
+  bad "install after twobin version change gave status $status" "$out; $(ls -l "$work/reconcile/.loki/bin" "$work/reconcile/.loki/apps/twobin" 2>&1)"
+fi
+
 # ------------------------------------------------- hardening the store fetch
 
 evil="$work/evil"
