@@ -11,7 +11,7 @@ export fn check(name: string, ok: boolean, detail: string): Check {
   return { name: name, ok: ok, detail: detail };
 }
 
-export fn failed(checks: Check[]): number {
+export fn failed(checks: Check[]): f64 {
   let n = 0;
   for (const c of checks) {
     if (!c.ok) { n = n + 1; }

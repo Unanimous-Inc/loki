@@ -22,7 +22,9 @@ jobs:
 
       - name: build tandem
         run: |
-          git clone --depth 1 --branch v4.12.0 https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          # loki follows tandem main: TOON (loki.toon) and the numeric-width
+          # types are on main, and the next release carries both.
+          git clone --depth 1 https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
           make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
           "$RUNNER_TEMP/tandem/bin/tandem" --version
           echo "$RUNNER_TEMP/tandem/bin" >> "$GITHUB_PATH"

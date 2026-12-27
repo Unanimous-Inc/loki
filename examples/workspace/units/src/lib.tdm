@@ -1,4 +1,4 @@
-export fn millimetres(value: number): string {
+export fn millimetres(value: f64): string {
   return String(value) + " mm";
 }
 

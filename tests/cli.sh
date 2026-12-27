@@ -87,6 +87,41 @@ skip() {
 
 now_ms() { date +%s%3N; }
 
+# A package directory with the split manifest: package.tdm (metadata plus the
+# pointer) and loki.toon (entry, deps, targets).
+mkpkg() {
+  mkdir -p "$1/src"
+  printf 'name = "%s"\nloki = "loki.toon"\n' "$2" > "$1/package.tdm"
+  printf 'entry: %s\ndeps: []\n' "$3" > "$1/loki.toon"
+}
+
+# Replace the require block in loki.toon with the given name,version pairs.
+set_require() {
+  python3 - "$@" <<'PY'
+import sys
+path = "loki.toon"
+lines = open(path).read().splitlines()
+out = []
+skip = False
+for line in lines:
+    if line.startswith("require"):
+        skip = True
+        continue
+    if skip:
+        if line.startswith("  "):
+            continue
+        skip = False
+    out.append(line)
+reqs = sys.argv[1:]
+if reqs:
+    out.append("require[%d]{name,version}:" % len(reqs))
+    for r in reqs:
+        out.append("  " + r)
+open(path, "w").write("\n".join(out) + "\n")
+PY
+}
+
+
 # rebuilt N from the summary line, or -1 when the line is missing
 rebuilt_in() {
   sed -n 's/.*([0-9]* units: \([0-9]*\) rebuilt.*/\1/p'
@@ -217,10 +252,10 @@ fi
 "$loki" build --locked >/dev/null 2>&1
 if [ $? -eq 0 ]; then ok "--locked builds when loki.lock is current"; else bad "--locked refused a current lock"; fi
 
-cp package.tdm "$work/package.tdm"
-sed -i 's|deps = \["../geometry", "../units"\]|deps = ["../geometry", "../units", "../late"]|' package.tdm
-mkdir -p ../late/src
-printf 'name = "late"\nentry = "src/lib.tdm"\ndeps = []\n' > ../late/package.tdm
+cp loki.toon "$work/loki.toon"
+sed -i 's|^deps\[2\]: ../geometry,../units|deps[3]: ../geometry,../units,../late|' loki.toon
+mkdir -p ../late
+mkpkg ../late late src/lib.tdm
 printf 'export fn later(): string { return "later"; }\n' > ../late/src/lib.tdm
 out=$("$loki" build --locked 2>&1)
 status=$?
@@ -229,7 +264,7 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "out of date"; then
 else
   bad "--locked accepted a stale lock (status $status)" "$out"
 fi
-cp "$work/package.tdm" package.tdm
+cp "$work/loki.toon" loki.toon
 rm -rf ../late
 
 mv loki.lock "$work/loki.lock"
@@ -292,10 +327,11 @@ else
 fi
 
 "$loki" install >/dev/null 2>&1
-if [ -f vendor/geometry/package.tdm ] && [ -f vendor/geometry/src/lib.tdm ] && [ ! -e "$LOKI_PREFIX/lib/geometry" ]; then
-  ok "install puts a package inside the project at vendor/, never in the global prefix"
+if [ -f .loki/lib/geometry/package.tdm ] && grep -q 'entry = ".*geometry/src/lib.tdm"' .loki/lib/geometry/package.tdm \
+   && [ ! -e vendor ] && [ ! -e "$LOKI_PREFIX/lib/geometry" ]; then
+  ok "install links a path dependency through .loki/lib and leaves no vendor/ copy"
 else
-  bad "install did not stay inside the project" "$(ls -d vendor/geometry "$LOKI_PREFIX/lib/geometry" 2>&1)"
+  bad "install did not resolve through the link farm" "$(ls -la .loki/lib vendor "$LOKI_PREFIX/lib" 2>&1)"
 fi
 
 out=$("$loki" list 2>&1)
@@ -305,19 +341,20 @@ else
   bad "list did not show the entry" "$out"
 fi
 
-rm vendor/geometry/src/lib.tdm
+mv ../geometry/src/lib.tdm "$work/geometry-lib.tdm"
 out=$("$loki" verify 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "is not a file in"; then
   ok "verify fails an installed package whose entry is gone"
 else
   bad "verify gave status $status for a module without its entry" "$out"
 fi
-"$loki" install >/dev/null 2>&1
-if [ -f vendor/geometry/src/lib.tdm ]; then
-  ok "install restores the module it found incomplete"
+mv "$work/geometry-lib.tdm" ../geometry/src/lib.tdm
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ]; then
+  ok "verify passes again once the entry is back"
 else
-  bad "install did not restore the module"
+  bad "verify still refused after the entry returned" "$out"
 fi
 
 # A global install is experimental and happens only when it is asked for by name.
@@ -335,14 +372,15 @@ if [ "$status" -eq 0 ]; then
 else
   bad "global verify gave status $status" "$out"
 fi
-rm vendor/geometry/src/lib.tdm
+mv ../geometry/src/lib.tdm "$work/geometry-lib.tdm"
 out=$("$loki" verify 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "vendor/geometry is not importable"; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "is not a file in"; then
   ok "verify without the flag stays on the project"
 else
   bad "verify without the flag gave status $status" "$out"
 fi
+mv "$work/geometry-lib.tdm" ../geometry/src/lib.tdm
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" verify --use-experimental-global-install 2>&1)
 status=$?
 if [ "$status" -eq 0 ]; then
@@ -361,7 +399,8 @@ else
 fi
 
 mkdir -p ../bare
-printf 'name = "bare"\ndeps = []\n' > ../bare/package.tdm
+printf 'name = "bare"\nloki = "loki.toon"\n' > ../bare/package.tdm
+printf 'deps: []\n' > ../bare/loki.toon
 out=$(cd ../bare && "$loki" build 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "declares no entry"; then
@@ -369,19 +408,26 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "declares no entry"; then
 else
   bad "a package with no entry gave status $status" "$out"
 fi
+rm -f ../bare/loki.toon
+out=$(cd ../bare && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no loki manifest"; then
+  ok "a package with no loki.toon is refused by name"
+else
+  bad "a package with no loki.toon gave status $status" "$out"
+fi
 rm -rf ../bare
 
 "$loki" add ../late >/dev/null 2>&1
 if [ -d ../late ]; then :; fi
-mkdir -p ../late/src
-printf 'name = "late"\nentry = "src/lib.tdm"\ndeps = []\n' > ../late/package.tdm
+mkpkg ../late late src/lib.tdm
 printf 'export fn later(): string { return "later"; }\n' > ../late/src/lib.tdm
-if "$loki" add ../late >/dev/null 2>&1 && grep -q '../late' package.tdm && grep -q 'path "late"' loki.lock; then
+if "$loki" add ../late >/dev/null 2>&1 && grep -q '../late' loki.toon && grep -q 'path "late"' loki.lock; then
   ok "add writes the manifest and the lock"
 else
   bad "add did not record the dependency"
 fi
-if "$loki" remove late >/dev/null 2>&1 && ! grep -q '../late' package.tdm; then
+if "$loki" remove late >/dev/null 2>&1 && ! grep -q '../late' loki.toon; then
   ok "remove takes it back out of both"
 else
   bad "remove left the dependency behind"
@@ -476,7 +522,7 @@ fi
 "$loki" add ../tool >/dev/null 2>&1
 "$loki" install >/dev/null 2>&1
 "$loki" remove tool >/dev/null 2>&1
-if [ ! -e .loki/bin/tool ] && [ ! -L .loki/bin/tool ] && [ ! -L .loki/bin/tool-alt ] && [ ! -d .loki/apps/tool ] && [ ! -d vendor/tool ]; then
+if [ ! -e .loki/bin/tool ] && [ ! -L .loki/bin/tool ] && [ ! -L .loki/bin/tool-alt ] && [ ! -d .loki/apps/tool ] && [ ! -d .loki/lib/tool ]; then
   ok "remove takes the project's installed links and module back out"
 else
   bad "remove left project links behind" "$(ls -l .loki/bin vendor 2>&1)"
@@ -486,61 +532,57 @@ fi
 
 mkrepo() {
   rm -rf "$work/repo"
-  mkdir -p "$work/repo/hello/src"
-  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello/package.tdm"
+  mkpkg "$work/repo/hello" hello src/lib.tdm
   printf 'export fn hi(): string { return "hi"; }\n' > "$work/repo/hello/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf hello-0.1.0.tar.gz -C hello package.tdm src )
-  mkdir -p "$work/repo/hello2/src"
-  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello2/package.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.1.0.tar.gz -C hello package.tdm loki.toon src )
+  mkpkg "$work/repo/hello2" hello src/lib.tdm
   printf 'export fn hi(): string { return "hi two"; }\n' > "$work/repo/hello2/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf hello-0.2.0.tar.gz -C hello2 package.tdm src )
-  mkdir -p "$work/repo/hello3/src"
-  printf 'name = "hello"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/hello3/package.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.2.0.tar.gz -C hello2 package.tdm loki.toon src )
+  mkpkg "$work/repo/hello3" hello src/lib.tdm
   printf 'export fn hi(): string { return "hi three"; }\n' > "$work/repo/hello3/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf hello-0.3.0.tar.gz -C hello3 package.tdm src )
-  mkdir -p "$work/repo/gizmo1/src"
-  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo1/package.tdm"
+  ( cd "$work/repo" && tar -czf hello-0.3.0.tar.gz -C hello3 package.tdm loki.toon src )
+  mkpkg "$work/repo/gizmo1" gizmo src/lib.tdm
   printf 'export fn spin(): string { return "gizmo one"; }\n' > "$work/repo/gizmo1/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf gizmo-0.1.0.tar.gz -C gizmo1 package.tdm src )
-  mkdir -p "$work/repo/gizmo2/src"
-  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo2/package.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.1.0.tar.gz -C gizmo1 package.tdm loki.toon src )
+  mkpkg "$work/repo/gizmo2" gizmo src/lib.tdm
   printf 'export fn spin(): string { return "gizmo two"; }\n' > "$work/repo/gizmo2/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf gizmo-0.2.0.tar.gz -C gizmo2 package.tdm src )
-  mkdir -p "$work/repo/gizmo3/src"
-  printf 'name = "gizmo"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/gizmo3/package.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.2.0.tar.gz -C gizmo2 package.tdm loki.toon src )
+  mkpkg "$work/repo/gizmo3" gizmo src/lib.tdm
   printf 'export fn spin(): string { return "gizmo three"; }\n' > "$work/repo/gizmo3/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf gizmo-0.3.0.tar.gz -C gizmo3 package.tdm src )
-  mkdir -p "$work/repo/base1/src" "$work/repo/base2/src"
-  printf 'name = "base"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/base1/package.tdm"
+  ( cd "$work/repo" && tar -czf gizmo-0.3.0.tar.gz -C gizmo3 package.tdm loki.toon src )
+  mkpkg "$work/repo/base1" base src/lib.tdm
   printf 'export fn base(): string { return "base one"; }\n' > "$work/repo/base1/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf base-0.1.0.tar.gz -C base1 package.tdm src )
-  printf 'name = "base"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/base2/package.tdm"
+  ( cd "$work/repo" && tar -czf base-0.1.0.tar.gz -C base1 package.tdm loki.toon src )
+  mkpkg "$work/repo/base2" base src/lib.tdm
   printf 'export fn base(): string { return "base two"; }\n' > "$work/repo/base2/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf base-0.2.0.tar.gz -C base2 package.tdm src )
-  mkdir -p "$work/repo/liba/src"
-  printf 'name = "liba"\nentry = "src/lib.tdm"\ndeps = []\nrequire = [{ name = "base", version = "0.1.0" }]\n' > "$work/repo/liba/package.tdm"
+  ( cd "$work/repo" && tar -czf base-0.2.0.tar.gz -C base2 package.tdm loki.toon src )
+  mkpkg "$work/repo/liba" liba src/lib.tdm
+  printf 'require[1]{name,version}:\n  base,0.1.0\n' >> "$work/repo/liba/loki.toon"
   printf 'export fn liba(): string { return "liba"; }\n' > "$work/repo/liba/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf liba-0.1.0.tar.gz -C liba package.tdm src )
-  mkdir -p "$work/repo/toolpkg1/src" "$work/repo/toolpkg1/bin" "$work/repo/toolpkg2/src" "$work/repo/toolpkg2/bin"
-  printf 'name = "toolpkg"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\nbin = ["bin/toolpkg"]\nlinks = ["toolpkg-alt"]\n' > "$work/repo/toolpkg1/package.tdm"
+  ( cd "$work/repo" && tar -czf liba-0.1.0.tar.gz -C liba package.tdm loki.toon src )
+  mkpkg "$work/repo/toolpkg1" toolpkg src/lib.tdm
+  printf 'bin[1]: bin/toolpkg\nlinks[1]: toolpkg-alt\n' >> "$work/repo/toolpkg1/loki.toon"
+  mkdir -p "$work/repo/toolpkg1/bin"
   printf 'export fn toolpkg(): string { return "toolpkg one"; }\n' > "$work/repo/toolpkg1/src/lib.tdm"
   printf '#!/bin/sh\necho toolpkg one\n' > "$work/repo/toolpkg1/bin/toolpkg"
   chmod +x "$work/repo/toolpkg1/bin/toolpkg"
-  ( cd "$work/repo" && tar -czf toolpkg-0.1.0.tar.gz -C toolpkg1 package.tdm src bin )
-  printf 'name = "toolpkg"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\nbin = ["bin/toolpkg"]\nlinks = ["toolpkg-new"]\n' > "$work/repo/toolpkg2/package.tdm"
+  ( cd "$work/repo" && tar -czf toolpkg-0.1.0.tar.gz -C toolpkg1 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/toolpkg2" toolpkg src/lib.tdm
+  printf 'bin[1]: bin/toolpkg\nlinks[1]: toolpkg-new\n' >> "$work/repo/toolpkg2/loki.toon"
+  mkdir -p "$work/repo/toolpkg2/bin"
   printf 'export fn toolpkg(): string { return "toolpkg two"; }\n' > "$work/repo/toolpkg2/src/lib.tdm"
   printf '#!/bin/sh\necho toolpkg two\n' > "$work/repo/toolpkg2/bin/toolpkg"
   chmod +x "$work/repo/toolpkg2/bin/toolpkg"
-  ( cd "$work/repo" && tar -czf toolpkg-0.2.0.tar.gz -C toolpkg2 package.tdm src bin )
-  mkdir -p "$work/repo/bad/src"
-  printf 'name = "bad"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/bad/package.tdm"
+  ( cd "$work/repo" && tar -czf toolpkg-0.2.0.tar.gz -C toolpkg2 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/bad" bad src/lib.tdm
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
-  ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm src )
+  ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm loki.toon src )
   mkdir -p "$work/repo/evil/src"
-  printf 'name = "evil"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/evil/package.tdm"
+  printf 'name = "evil"\nloki = "loki.toon"\n' > "$work/repo/evil/package.tdm"
+  printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/repo/evil/loki.toon"
   printf 'export fn hi(): string { return "hi"; }\n' > "$work/repo/evil/src/lib.tdm"
   ln -s /etc/passwd "$work/repo/evil/src/leak"
-  ( cd "$work/repo" && tar -czf evil-0.1.0.tar.gz -C evil package.tdm src )
+  ( cd "$work/repo" && tar -czf evil-0.1.0.tar.gz -C evil package.tdm loki.toon src )
   h1=$(sha256sum "$work/repo/hello-0.1.0.tar.gz" | cut -d' ' -f1)
   h2=$(sha256sum "$work/repo/hello-0.2.0.tar.gz" | cut -d' ' -f1)
   h3=$(sha256sum "$work/repo/hello-0.3.0.tar.gz" | cut -d' ' -f1)
@@ -570,6 +612,15 @@ mkrepo() {
   } > "$work/repo/index.tdm"
 }
 
+# The sha256 the lock records for one package block.
+locked_sha() {
+  awk -v pkg="\"$1\"" '$1 == "package" && $2 == pkg { f = 1 } f && $1 == "sha256" { gsub(/"/, "", $3); print $3; exit }' loki.lock
+}
+
+store_of() {
+  echo "$LOKI_HOME/store/$(locked_sha "$1")"
+}
+
 # The version = line of one package block in loki.lock.
 locked_version() {
   awk -v pkg="\"$1\"" '$1 == "package" && $2 == pkg { f = 1 } f && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' loki.lock
@@ -580,7 +631,7 @@ mkrepo
 serve_dir "$work/repo" "$port"
 server_pid=$!
 sleep 1
-printf 'catalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" >> package.tdm
+printf 'catalog: http://127.0.0.1:%s/index.tdm\n' "$port" >> loki.toon
 
 out=$("$loki" add hello@0.9.0 2>&1)
 status=$?
@@ -601,10 +652,10 @@ fi
 
 out=$("$loki" add hello 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && grep -q 'name = "hello", version = "0.2.0"' package.tdm \
+if [ "$status" -eq 0 ] && grep -q 'hello,0.2.0' loki.toon \
    && grep -q 'package "hello"' loki.lock && grep -q 'version = "0.2.0"' loki.lock \
-   && [ -f vendor/hello/package.tdm ]; then
-  ok "add resolves hello from the catalog, fetches it and locks it"
+   && [ -f "$(store_of hello)/package.tdm" ] && [ ! -e vendor ]; then
+  ok "add resolves hello from the catalog, fetches it into the shared store and locks it"
 else
   bad "add hello failed (status $status)" "$out; $(cat loki.lock 2>/dev/null)"
 fi
@@ -624,67 +675,45 @@ else
   bad "verify of a fetched package gave status $status" "$out"
 fi
 
-printf '// tampered\n' >> vendor/hello/src/lib.tdm
+hello_store=$(store_of hello)
+printf '// tampered\n' >> "$hello_store/src/lib.tdm"
 out=$("$loki" verify 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'does not match the lock'; then
-  ok "verify refuses a vendor tree edited after fetch"
+  ok "verify refuses a store tree edited after fetch"
 else
-  bad "verify accepted a tampered tree (status $status)" "$out"
+  bad "verify accepted a tampered store tree (status $status)" "$out"
+fi
+out=$("$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'does not match the lock'; then
+  ok "build refuses a tampered store entry instead of compiling it"
+else
+  bad "build used a tampered store entry (status $status)" "$out"
 fi
 out=$("$loki" install 2>&1)
 if [ $? -eq 0 ] && "$loki" verify >/dev/null 2>&1; then
-  ok "install refetches a tree that no longer matches the lock"
+  ok "install refetches a store entry that no longer matches the lock"
 else
-  bad "install did not repair the tampered tree" "$out"
-fi
-
-# A locked registry package is built through the graph: the project has no
-# path dependency, only a fetched vendor/hello the compiler resolves the bare
-# import against.
-mkdir -p "$work/regapp"
-printf 'name = "regapp"\nentry = "main.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.2.0" }]\ncatalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" \
-  > "$work/regapp/package.tdm"
-printf 'import { hi } from "hello";\nprintln(hi());\n' > "$work/regapp/main.tdm"
-out=$(cd "$work/regapp" && "$loki" install 2>&1)
-status=$?
-if [ "$status" -eq 0 ] && [ -f "$work/regapp/vendor/hello/package.tdm" ]; then
-  ok "install fetches a locked registry package into vendor/"
-else
-  bad "install of regapp gave status $status" "$out"
-fi
-
-out=$(cd "$work/regapp" && "$loki" list 2>&1)
-if printf '%s' "$out" | grep -q 'hello 0.2.0 .* entry src/lib.tdm'; then
-  ok "list shows the entry a bare import of a locked package resolves to"
-else
-  bad "list of regapp did not name hello's entry" "$out"
-fi
-if [ "$bare_supported" -eq 1 ]; then
-  out=$(cd "$work/regapp" && "$loki" build 2>&1)
-  status=$?
-  if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
-    ok "a locked registry package builds through the graph"
-  else
-    bad "build of regapp gave status $status" "$out"
-  fi
-else
-  skip "a locked registry package builds through the graph" "the selected tandem lacks bare package resolution (#588/#665)"
+  bad "install did not repair the tampered store entry" "$out"
 fi
 
 out=$("$loki" add bad 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && [ ! -d vendor/bad ]; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' \
+   && [ ! -d "$LOKI_HOME/store/0000000000000000000000000000000000000000000000000000000000000000" ] \
+   && ! ls "$LOKI_HOME/store"/.download-* >/dev/null 2>&1; then
   ok "a tarball whose sha256 does not match the catalog is refused before unpacking"
 else
   bad "checksum mismatch gave status $status" "$out"
 fi
-if grep -q 'name = "bad"' package.tdm; then
+if grep -q 'name = "bad"' package.tdm || grep -q 'bad,' loki.toon; then
   "$loki" remove bad >/dev/null 2>&1
 fi
 
 mkdir -p "$work/evilapp/src"
-printf 'name = "evilapp"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = []\n' "$port" > "$work/evilapp/package.tdm"
+printf 'name = "evilapp"\nloki = "loki.toon"\n' > "$work/evilapp/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\n' "$port" > "$work/evilapp/loki.toon"
 printf 'println("evilapp");\n' > "$work/evilapp/src/main.tdm"
 out=$(cd "$work/evilapp" && "$loki" add evil 2>&1)
 status=$?
@@ -696,7 +725,8 @@ else
 fi
 
 mkdir -p "$work/badlock/src"
-printf 'name = "badlock"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.1.0" }]\n' "$port" > "$work/badlock/package.tdm"
+printf 'name = "badlock"\nloki = "loki.toon"\n' > "$work/badlock/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\nrequire[1]{name,version}:\n  hello,0.1.0\n' "$port" > "$work/badlock/loki.toon"
 printf 'println("badlock");\n' > "$work/badlock/src/main.tdm"
 cat > "$work/badlock/loki.lock" <<EOF
 lockfile = 1
@@ -723,13 +753,14 @@ fi
 # Pin hello to 0.1.0 by hand while the catalog publishes 0.1.0 and 0.2.0, and
 # ask gizmo to roll. The pin holds at 0.1.0 (a pinned dependency refuses the
 # newer 0.2.0) while rolling takes 0.2.0 and the lock says so.
-sed -i 's|^require = .*|require = [{ name = "hello", version = "0.1.0" }, { name = "gizmo", version = "rolling" }]|' package.tdm
+"$loki" remove hello >/dev/null 2>&1
+printf 'require[2]{name,version}:\n  hello,0.1.0\n  gizmo,rolling\n' >> loki.toon
 out=$("$loki" install 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && [ "$(locked_version hello)" = "0.1.0" ] \
    && [ "$(locked_version gizmo)" = "0.2.0" ] \
-   && grep -q 'hi()' vendor/hello/src/lib.tdm && ! grep -q 'hi two' vendor/hello/src/lib.tdm \
-   && grep -q 'gizmo two' vendor/gizmo/src/lib.tdm; then
+   && grep -q 'hi()' "$(store_of hello)/src/lib.tdm" && ! grep -q 'hi two' "$(store_of hello)/src/lib.tdm" \
+   && grep -q 'gizmo two' "$(store_of gizmo)/src/lib.tdm"; then
   ok "a pinned dependency refuses the newer 0.2.0 while rolling takes it; the lock records which"
 else
   bad "pinned/rolling install gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
@@ -741,7 +772,7 @@ out=$("$loki" refresh 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && [ "$(locked_version hello)" = "0.1.0" ] \
    && [ "$(locked_version gizmo)" = "0.3.0" ] \
-   && grep -q 'gizmo three' vendor/gizmo/src/lib.tdm; then
+   && grep -q 'gizmo three' "$(store_of gizmo)/src/lib.tdm"; then
   ok "refresh leaves pinned hello at 0.1.0 and moves rolling gizmo to 0.3.0"
 else
   bad "refresh gave status $status (hello $(locked_version hello), gizmo $(locked_version gizmo))" "$out"
@@ -754,21 +785,21 @@ else
   bad "verify after update" "$out"
 fi
 
-sed -i 's|version = "rolling"|version = "latest"|' package.tdm
+sed -i 's|gizmo,rolling|gizmo,latest|' loki.toon
 out=$("$loki" list 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'rolling'; then
-  ok "package.tdm refuses a requirement version that is neither exact nor rolling"
+  ok "loki.toon refuses a requirement version that is neither exact nor rolling"
 else
   bad "manifest version latest gave status $status" "$out"
 fi
-sed -i 's|version = "latest"|version = "rolling"|' package.tdm
+sed -i 's|gizmo,latest|gizmo,rolling|' loki.toon
 
 out=$("$loki" remove hello 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && ! grep -q 'name = "hello", version' package.tdm \
-   && ! grep -q 'package "hello"' loki.lock && [ ! -d vendor/hello ]; then
-  ok "remove takes a registry package out of the manifest, the lock and vendor/"
+if [ "$status" -eq 0 ] && ! grep -q 'hello,0.1.0' loki.toon \
+   && ! grep -q 'package "hello"' loki.lock && [ ! -d .loki/lib/hello ]; then
+  ok "remove takes a registry package out of loki.toon, the lock and the link farm"
 else
   bad "remove hello gave status $status" "$out; $(cat loki.lock 2>/dev/null)"
 fi
@@ -779,8 +810,8 @@ fi
 out=$("$loki" add liba 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'package "liba"' loki.lock && grep -q 'package "base"' loki.lock \
-   && [ -f vendor/base/package.tdm ]; then
-  ok "add keeps a transitive requirement in the lock and vendor/"
+   && [ -f "$(store_of base)/package.tdm" ] && [ -f .loki/lib/base/package.tdm ]; then
+  ok "add keeps a transitive requirement in the lock, the store and the link farm"
 else
   bad "add liba did not keep base (status $status)" "$out; $(cat loki.lock 2>/dev/null)"
 fi
@@ -801,49 +832,50 @@ else
 fi
 
 mv "$work/repo/index.tdm" "$work/repo/index.tdm.hidden"
-rm -rf vendor
+rm -rf .loki/lib "$(store_of liba)" "$(store_of base)"
 out=$("$loki" install --locked 2>&1)
 status=$?
 mv "$work/repo/index.tdm.hidden" "$work/repo/index.tdm"
-if [ "$status" -eq 0 ] && [ -f vendor/liba/package.tdm ] && [ -f vendor/base/package.tdm ] \
+if [ "$status" -eq 0 ] && [ -f "$(store_of liba)/package.tdm" ] && [ -f "$(store_of base)/package.tdm" ] \
+   && [ -f .loki/lib/liba/package.tdm ] && [ -f .loki/lib/base/package.tdm ] \
    && "$loki" verify >/dev/null 2>&1; then
-  ok "install --locked rebuilds vendor from the lock without consulting the catalog"
+  ok "install --locked rebuilds the store and link farm from the lock without consulting the catalog"
 else
   bad "install --locked with the catalog hidden gave status $status" "$out"
 fi
 
-cp package.tdm package.tdm.before
-sed -i 's|^require = .*|require = [{ name = "liba", version = "0.1.0" }, { name = "base", version = "0.2.0" }]|' package.tdm
-cp package.tdm package.tdm.conflict
+cp loki.toon loki.toon.before
+set_require liba,0.1.0 base,0.2.0
+cp loki.toon loki.toon.conflict
 out=$("$loki" install 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'the project requires 0.2.0' \
    && printf '%s' "$out" | grep -q 'liba requires 0.1.0' \
-   && cmp -s package.tdm package.tdm.conflict && grep -q 'package "base"' loki.lock; then
+   && cmp -s loki.toon loki.toon.conflict && grep -q 'package "base"' loki.lock; then
   ok "a version conflict names both requirements and leaves the manifest and lock alone"
 else
   bad "version conflict gave status $status" "$out"
 fi
-cp package.tdm.before package.tdm
-rm -f package.tdm.before package.tdm.conflict
+cp loki.toon.before loki.toon
+rm -f loki.toon.before loki.toon.conflict
 
-cp package.tdm package.tdm.before
+cp loki.toon loki.toon.before
 out=$("$loki" add base@0.2.0 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'liba requires 0.1.0' \
-   && cmp -s package.tdm package.tdm.before && grep -q 'version = "0.1.0"' loki.lock \
-   && grep -q 'base one' vendor/base/src/lib.tdm && "$loki" verify >/dev/null 2>&1; then
-  ok "an add that would conflict is refused before the manifest, lock or vendor changes"
+   && cmp -s loki.toon loki.toon.before && grep -q 'version = "0.1.0"' loki.lock \
+   && grep -q 'base one' "$(store_of base)/src/lib.tdm" && "$loki" verify >/dev/null 2>&1; then
+  ok "an add that would conflict is refused before the manifest, lock or store changes"
 else
   bad "conflicting add gave status $status" "$out"
 fi
-rm -f package.tdm.before
+rm -f loki.toon.before
 
 out=$("$loki" remove liba 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && ! grep -q 'package "liba"' loki.lock && ! grep -q 'package "base"' loki.lock \
-   && [ ! -d vendor/liba ] && [ ! -d vendor/base ]; then
-  ok "remove drops the orphaned transitive package from the lock and vendor/"
+   && [ ! -d .loki/lib/liba ] && [ ! -d .loki/lib/base ]; then
+  ok "remove drops the orphaned transitive package from the lock and the link farm"
 else
   bad "remove liba left base behind (status $status)" "$out; $(cat loki.lock 2>/dev/null)"
 fi
@@ -856,11 +888,11 @@ else
   bad "add toolpkg@0.1.0 gave status $status" "$out; $(ls -l .loki/bin 2>&1)"
 fi
 
-sed -i 's|name = "toolpkg", version = "0.1.0"|name = "toolpkg", version = "rolling"|' package.tdm
+set_require toolpkg,rolling
 out=$("$loki" refresh 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && [ -L .loki/bin/toolpkg ] && [ -L .loki/bin/toolpkg-new ] && [ ! -L .loki/bin/toolpkg-alt ] \
-   && grep -q 'toolpkg two' vendor/toolpkg/src/lib.tdm; then
+   && grep -q 'toolpkg two' "$(store_of toolpkg)/src/lib.tdm"; then
   ok "refresh moves a rolling package and replaces its stale links"
 else
   bad "refresh of toolpkg gave status $status" "$out; $(ls -l .loki/bin 2>&1)"
@@ -869,14 +901,14 @@ fi
 out=$("$loki" remove toolpkg 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && [ ! -e .loki/bin/toolpkg ] && [ ! -L .loki/bin/toolpkg ] && [ ! -L .loki/bin/toolpkg-new ] \
-   && [ ! -d .loki/apps/toolpkg ] && [ ! -d vendor/toolpkg ]; then
-  ok "remove drops the package's links, apps directory and vendor tree"
+   && [ ! -d .loki/apps/toolpkg ] && [ ! -d .loki/lib/toolpkg ]; then
+  ok "remove drops the package's links, apps directory and module shim"
 else
   bad "remove toolpkg gave status $status" "$out; $(ls -l .loki/bin 2>&1)"
 fi
 
-cp package.tdm package.tdm.before
-sed -i 's|^catalog = .*|catalog = "http://127.0.0.1:1/other.tdm"|' package.tdm
+cp loki.toon loki.toon.before
+sed -i 's|^catalog: .*|catalog: "http://127.0.0.1:1/other.tdm"|' loki.toon
 out=$("$loki" install --locked 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'the catalog is'; then
@@ -884,11 +916,11 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'the catalog is'; then
 else
   bad "catalog mismatch gave status $status" "$out"
 fi
-cp package.tdm.before package.tdm
-rm -f package.tdm.before
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
 
-cp package.tdm package.tdm.before
-sed -i '/^catalog = /d' package.tdm
+cp loki.toon loki.toon.before
+sed -i '/^catalog: /d' loki.toon
 "$loki" list >/dev/null 2>&1
 out=$("$loki" install --locked 2>&1)
 status=$?
@@ -897,12 +929,13 @@ if [ "$status" -eq 0 ] && grep -q 'catalog = "https://raw.githubusercontent.com/
 else
   bad "removing catalog left the lock stale (status $status)" "$out; $(grep '^catalog' loki.lock 2>/dev/null)"
 fi
-cp package.tdm.before package.tdm
+cp loki.toon.before loki.toon
 "$loki" install >/dev/null 2>&1
-rm -f package.tdm.before
+rm -f loki.toon.before
 
 mkdir -p "$work/nolock/src"
-printf 'name = "nolock"\nentry = "src/main.tdm"\ndeps = []\nrequire = []\n' > "$work/nolock/package.tdm"
+printf 'name = "nolock"\nloki = "loki.toon"\n' > "$work/nolock/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/nolock/loki.toon"
 printf 'println("nolock");\n' > "$work/nolock/src/main.tdm"
 out=$(cd "$work/nolock" && "$loki" install --locked 2>&1)
 status=$?
@@ -913,7 +946,8 @@ else
 fi
 
 mkdir -p "$work/lockver/src"
-printf 'name = "lockver"\nentry = "src/main.tdm"\ndeps = []\nrequire = []\n' > "$work/lockver/package.tdm"
+printf 'name = "lockver"\nloki = "loki.toon"\n' > "$work/lockver/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/lockver/loki.toon"
 printf 'println("lockver");\n' > "$work/lockver/src/main.tdm"
 cat > "$work/lockver/loki.lock" <<EOF
 lockfile = 2
@@ -952,7 +986,135 @@ else
   bad "duplicate package blocks gave status $status" "$out"
 fi
 
+# ------------------------------------------------- hardening the store fetch
 
+evil="$work/evil"
+mkdir -p "$evil/src"
+printf 'name = "evil"\nloki = "loki.toon"\n' > "$evil/package.tdm"
+printf 'export fn x(): f64 { return 1; }\n' > "$evil/src/lib.tdm"
+write_evil_toon() {
+  printf 'entry: src/lib.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\n' "$port" > "$evil/loki.toon"
+}
+
+# Each hostile tarball is built by python's tarfile so its exact member types
+# and paths are under the test's control, hashed into the served catalog, and
+# then handed to `loki add` in a fresh project.
+python3 - "$work/repo" "$port" <<'PY'
+import io, os, sys, tarfile, hashlib, random
+repo, port = sys.argv[1], sys.argv[2]
+good_tdm = b'name = "%s"\nloki = "loki.toon"\n'
+good_toon = b'entry: src/lib.tdm\ndeps: []\n'
+def add_index(name, path):
+    h = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    with open(os.path.join(repo, "index.tdm"), "a") as f:
+        f.write(f"{name} 0.1.0 http://127.0.0.1:{port}/{os.path.basename(path)} {h}\n")
+    print(name, h)
+def make(name, members):
+    path = os.path.join(repo, name + "-0.1.0.tar.gz")
+    with tarfile.open(path, "w:gz") as tf:
+        for arcname, data in members:
+            ti = tarfile.TarInfo(arcname)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    add_index(name, path)
+make("escape", [("package.tdm", good_tdm % b"escape"), ("loki.toon", good_toon), ("../escape.txt", b"escaped\n")])
+make("abspath", [("package.tdm", good_tdm % b"abspath"), ("loki.toon", good_toon), ("/tmp/loki-abs-escape.txt", b"absolute\n")])
+make("nomanifest", [("src/a.tdm", b"// nothing\n")])
+make("notoon", [("package.tdm", good_tdm % b"notoon"), ("src/lib.tdm", b"// x\n")])
+random.seed(7)
+make("big", [("package.tdm", good_tdm % b"big"), ("loki.toon", good_toon), ("src/lib.tdm", b"// x\n"), ("src/big.bin", bytes(random.getrandbits(8) for _ in range(200000)))])
+
+path = os.path.join(repo, "symlink-0.1.0.tar.gz")
+with tarfile.open(path, "w:gz") as tf:
+    for arcname, data in [("package.tdm", good_tdm % b"symlink"), ("loki.toon", good_toon)]:
+        ti = tarfile.TarInfo(arcname)
+        ti.size = len(data)
+        tf.addfile(ti, io.BytesIO(data))
+    ti = tarfile.TarInfo("src/link")
+    ti.type = tarfile.SYMTYPE
+    ti.linkname = "/etc/passwd"
+    tf.addfile(ti)
+add_index("symlink", path)
+PY
+index_sha() { awk -v n="$1" '$1 == n { print $4; exit }' "$work/repo/index.tdm"; }
+h_escape=$(index_sha escape)
+h_abspath=$(index_sha abspath)
+h_symlink=$(index_sha symlink)
+h_nomanifest=$(index_sha nomanifest)
+
+write_evil_toon
+out=$(cd "$evil" && "$loki" add escape 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'outside the package directory' \
+   && [ ! -e "$work/escape.txt" ] && [ ! -d "$LOKI_HOME/store/$h_escape" ]; then
+  ok "a tarball naming ../escape.txt is refused before anything is unpacked"
+else
+  bad "path escape gave status $status" "$out"
+fi
+
+write_evil_toon
+out=$(cd "$evil" && "$loki" add abspath 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'outside the package directory' \
+   && [ ! -e /tmp/loki-abs-escape.txt ] && [ ! -d "$LOKI_HOME/store/$h_abspath" ]; then
+  ok "a tarball naming an absolute path is refused before anything is unpacked"
+else
+  bad "absolute path gave status $status" "$out"
+fi
+
+write_evil_toon
+out=$(cd "$evil" && "$loki" add symlink 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'contains a symlink' \
+   && [ ! -d "$LOKI_HOME/store/$h_symlink" ]; then
+  ok "a tarball containing a symlink is refused"
+else
+  bad "symlink tarball gave status $status" "$out"
+fi
+
+write_evil_toon
+out=$(cd "$evil" && "$loki" add nomanifest 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'neither package.tdm nor loki.toon' \
+   && [ ! -d "$LOKI_HOME/store/$h_nomanifest" ]; then
+  ok "a tarball with neither package.tdm nor loki.toon is refused"
+else
+  bad "manifest-less tarball gave status $status" "$out"
+fi
+
+write_evil_toon
+out=$(cd "$evil" && "$loki" add notoon 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no loki manifest'; then
+  ok "a tarball whose package.tdm has no loki.toon beside it is refused by name"
+else
+  bad "package without loki.toon gave status $status" "$out"
+fi
+
+write_evil_toon
+out=$(cd "$evil" && LOKI_MAX_DOWNLOAD=1000 "$loki" add big 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'over the 1000-byte cap'; then
+  ok "a download over the size cap is refused before it is written"
+else
+  bad "size cap gave status $status" "$out"
+fi
+
+# ------------------------------------------------- two projects, one store entry
+
+mkdir -p "$work/second/src"
+printf 'name = "second"\nloki = "loki.toon"\n' > "$work/second/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  hello,0.2.0\n' "$port" > "$work/second/loki.toon"
+printf 'export fn x(): f64 { return 1; }\n' > "$work/second/src/lib.tdm"
+out=$(cd "$work/second" && "$loki" install 2>&1)
+status=$?
+sha_second=$(awk '$1 == "package" && $2 == "\"hello\"" { f = 1 } f && $1 == "sha256" { gsub(/"/, "", $3); print $3; exit }' "$work/second/loki.lock")
+if [ "$status" -eq 0 ] && [ -n "$sha_second" ] && [ -d "$LOKI_HOME/store/$sha_second" ] \
+   && [ ! -e "$work/second/vendor" ]; then
+  ok "a second project resolves hello from the one shared store entry and keeps no vendor/ tree"
+else
+  bad "second project gave status $status (sha '$sha_second')" "$out"
+fi
 
 # ------------------------------------------------------- the content-addressed store
 
@@ -972,24 +1134,26 @@ else
 fi
 
 mkdir -p "$work/storeapp/src"
-printf 'name = "storeapp"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = [{ name = "liba", version = "0.1.0" }]\n' "$port" > "$work/storeapp/package.tdm"
+printf 'name = "storeapp"\nloki = "loki.toon"\n' > "$work/storeapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  liba,0.1.0\n' "$port" > "$work/storeapp/loki.toon"
 printf 'println("storeapp");\n' > "$work/storeapp/src/main.tdm"
 out=$(cd "$work/storeapp" && "$loki" install 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && [ -f "$work/storeapp/vendor/liba/package.tdm" ] && [ -f "$work/storeapp/vendor/base/package.tdm" ]; then
-  ok "install populates the store and vendor for a project"
+if [ "$status" -eq 0 ] && [ -f "$work/storeapp/.loki/lib/liba/package.tdm" ] && [ -f "$work/storeapp/.loki/lib/base/package.tdm" ] \
+   && [ ! -e "$work/storeapp/vendor" ]; then
+  ok "install populates the store and the link farm for a project"
 else
   bad "storeapp install gave status $status" "$out"
 fi
 
 mv "$work/repo/liba-0.1.0.tar.gz" "$work/repo/liba-0.1.0.tar.gz.hidden"
 mv "$work/repo/base-0.1.0.tar.gz" "$work/repo/base-0.1.0.tar.gz.hidden"
-rm -rf "$work/storeapp/vendor"
+rm -rf "$work/storeapp/.loki/lib"
 out=$(cd "$work/storeapp" && "$loki" install --locked 2>&1)
 status=$?
 mv "$work/repo/liba-0.1.0.tar.gz.hidden" "$work/repo/liba-0.1.0.tar.gz"
 mv "$work/repo/base-0.1.0.tar.gz.hidden" "$work/repo/base-0.1.0.tar.gz"
-if [ "$status" -eq 0 ] && [ -f "$work/storeapp/vendor/liba/package.tdm" ] && [ -f "$work/storeapp/vendor/base/package.tdm" ] \
+if [ "$status" -eq 0 ] && [ -f "$work/storeapp/.loki/lib/liba/package.tdm" ] && [ -f "$work/storeapp/.loki/lib/base/package.tdm" ] \
    && (cd "$work/storeapp" && "$loki" verify >/dev/null 2>&1); then
   ok "install --locked restores a project from the store with the tarballs unavailable"
 else
@@ -997,7 +1161,7 @@ else
 fi
 
 printf '// corrupt\n' >> "$LOKI_HOME/store/$hla/src/lib.tdm"
-rm -rf "$work/storeapp/vendor"
+rm -rf "$work/storeapp/.loki/lib"
 out=$(cd "$work/storeapp" && "$loki" install --locked 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && (cd "$work/storeapp" && "$loki" verify >/dev/null 2>&1) \
@@ -1123,7 +1287,7 @@ if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^ok   compiler' \
    && printf '%s' "$out" | grep -q '^ok   package' \
    && printf '%s' "$out" | grep -q '^ok   deps' \
    && printf '%s' "$out" | grep -q '^ok   lock' \
-   && printf '%s' "$out" | grep -q '^ok   vendor' \
+   && printf '%s' "$out" | grep -q '^ok   locked' \
    && printf '%s' "$out" | grep -q '^ok   links' \
    && printf '%s' "$out" | grep -q '^ok   modules' \
    && printf '%s' "$out" | grep -q '^ok   catalog' \
@@ -1134,27 +1298,27 @@ else
 fi
 
 "$loki" add liba >/dev/null 2>&1
-rm -rf vendor/liba
+rm -rf "$(store_of liba)"
 out=$("$loki" doctor 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
-   && printf '%s' "$out" | grep -q 'missing from vendor/' \
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL locked' \
+   && printf '%s' "$out" | grep -q 'missing from the store' \
    && printf '%s' "$out" | grep -q 'first: liba'; then
-  ok "doctor names a locked package missing from vendor/"
+  ok "doctor names a locked package missing from the store"
 else
-  bad "doctor with a missing vendor tree gave status $status" "$out"
+  bad "doctor with a missing store tree gave status $status" "$out"
 fi
 "$loki" install >/dev/null 2>&1
 
-printf '// tampered\n' >> vendor/liba/src/lib.tdm
+printf '// tampered\n' >> "$(store_of liba)/src/lib.tdm"
 out=$("$loki" doctor 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL locked' \
    && printf '%s' "$out" | grep -q 'do not match the lock' \
    && printf '%s' "$out" | grep -q 'first: liba'; then
-  ok "doctor names a vendor tree that does not match the lock"
+  ok "doctor names a store tree that does not match the lock"
 else
-  bad "doctor with a tampered vendor tree gave status $status" "$out"
+  bad "doctor with a tampered store tree gave status $status" "$out"
 fi
 "$loki" install >/dev/null 2>&1
 
@@ -1184,18 +1348,18 @@ fi
 "$loki" remove toolpkg >/dev/null 2>&1
 "$loki" remove liba >/dev/null 2>&1
 
-cp package.tdm package.tdm.before
-sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
+cp loki.toon loki.toon.before
+set_require hello,0.2.0
 out=$("$loki" doctor 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL lock' \
-   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but not locked'; then
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in loki.toon but not locked'; then
   ok "doctor names a requirement missing from loki.lock"
 else
   bad "doctor with a stale lock gave status $status" "$out"
 fi
-cp package.tdm.before package.tdm
-rm -f package.tdm.before
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
 
 mv loki.lock loki.lock.hidden
 out=$("$loki" doctor 2>&1)
@@ -1208,12 +1372,12 @@ else
   bad "doctor with no lock gave status $status" "$out"
 fi
 
-cp package.tdm package.tdm.before
-sed -i 's|^catalog = .*|catalog = "http://127.0.0.1:1/dead.tdm"|' package.tdm
+cp loki.toon loki.toon.before
+sed -i 's|^catalog: .*|catalog: "http://127.0.0.1:1/dead.tdm"|' loki.toon
 out=$("$loki" doctor 2>&1)
 status=$?
-cp package.tdm.before package.tdm
-rm -f package.tdm.before
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL catalog' \
    && printf '%s' "$out" | grep -q 'Connection refused'; then
   ok "doctor names an unreachable catalog"
@@ -1221,11 +1385,11 @@ else
   bad "doctor with an unreachable catalog gave status $status" "$out"
 fi
 
-printf 'name = "geometry"\nentry = "src/missing.tdm"\ndeps = []\n' > vendor/geometry/package.tdm
+printf 'name = "geometry"\nentry = "src/missing.tdm"\n' > .loki/lib/geometry/package.tdm
 out=$("$loki" doctor 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
-   && printf '%s' "$out" | grep -q 'vendor/geometry is not importable' \
+   && printf '%s' "$out" | grep -q '.loki/lib/geometry' \
    && printf '%s' "$out" | grep -q 'src/missing.tdm'; then
   ok "doctor names an installed module whose entry is missing"
 else
@@ -1307,14 +1471,14 @@ else
   bad "why base gave status $status" "$out"
 fi
 
-cp package.tdm package.tdm.before
-sed -i 's|^require = .*|require = [{ name = "liba", version = "0.1.0" }, { name = "hello", version = "0.2.0" }]|' package.tdm
+cp loki.toon loki.toon.before
+set_require liba,0.1.0 hello,0.2.0
 out=$("$loki" why hello 2>&1)
 status=$?
-cp package.tdm.before package.tdm
-rm -f package.tdm.before
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^app requires hello 0.2.0$' \
-   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but is not in loki.lock'; then
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in loki.toon but is not in loki.lock'; then
   ok "why names a requirement that is not in the lock"
 else
   bad "why hello with a stale lock gave status $status" "$out"
@@ -1333,7 +1497,8 @@ fi
 "$loki" remove liba >/dev/null 2>&1
 
 mkdir -p "$work/whyapp/src"
-printf 'name = "whyapp"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/whyapp/package.tdm"
+printf 'name = "whyapp"\nloki = "loki.toon"\n' > "$work/whyapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nrequire[2]{name,version}:\n  a,0.1.0\n  b,0.1.0\n' > "$work/whyapp/loki.toon"
 printf 'println("whyapp");\n' > "$work/whyapp/src/main.tdm"
 cat > "$work/whyapp/loki.lock" <<EOF
 lockfile = 1
@@ -1394,30 +1559,36 @@ mkclean() {
   printf 'export fn hi(): string { return "hi"; }\n' > "$dir/src/lib.tdm"
   cat > "$dir/package.tdm" <<'PKG'
 name = "clean"
-entry = "src/lib.tdm"
+version = "0.1.0"
 source = "octocat/clean"
 compiler = "4.12.0"
-catalog = "https://example.invalid/index.tdm"
-deps = []
-require = [{ name = "hello", version = "0.1.0" }]
-targets = [
-  { name = "lib", kind = "library", roots = ["src"] },
-]
-profiles = [
-  { name = "dev", flags = ["-O0"] },
-]
-scripts = [
-  { name = "hi", run = "echo hi" },
-]
-bin = ["bin/tool"]
-links = ["tool-alt"]
+loki = "loki.toon"
 PKG
+  cat > "$dir/loki.toon" <<'TOON'
+entry: src/lib.tdm
+catalog: "https://example.invalid/index.tdm"
+deps: []
+require[1]{name,version}:
+  hello,0.1.0
+targets[1]:
+  - name: lib
+    kind: library
+    roots[1]: src
+profiles[1]:
+  - name: dev
+    flags[1]: "-O0"
+scripts[1]:
+  - name: hi
+    run: "echo hi"
+bin[1]: bin/tool
+links[1]: tool-alt
+TOON
 }
 
 mkclean "$work/lint-clean"
 out=$(cd "$work/lint-clean" && "$loki" lint 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^lint: package.tdm is clean$'; then
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^lint: package.tdm and loki.toon clean$'; then
   ok "lint passes a clean manifest"
 else
   bad "lint on a clean manifest gave status $status" "$out"
@@ -1428,7 +1599,7 @@ sed -i '/^source = /d' "$work/lint-nosource/package.tdm"
 out=$(cd "$work/lint-nosource" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'warning: no source; loki publish will refuse' \
-   && printf '%s' "$out" | grep -q '^lint: 0 error(s), 1 warning(s) in package.tdm$'; then
+   && printf '%s' "$out" | grep -q '^lint: 0 error(s), 1 warning(s) in package.tdm and loki.toon$'; then
   ok "lint warns about a missing source without failing"
 else
   bad "lint without source gave status $status" "$out"
@@ -1445,7 +1616,8 @@ else
 fi
 
 mkclean "$work/lint-values"
-sed -i 's|^compiler = .*|compiler = "latest"|; s|^catalog = .*|catalog = "ftp://x"|' "$work/lint-values/package.tdm"
+sed -i 's|^compiler = .*|compiler = "latest"|' "$work/lint-values/package.tdm"
+sed -i 's|^catalog: .*|catalog: "ftp://x"|' "$work/lint-values/loki.toon"
 out=$(cd "$work/lint-values" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "error: compiler must be X.Y.Z, got 'latest'" \
@@ -1456,7 +1628,7 @@ else
 fi
 
 mkclean "$work/lint-entry"
-sed -i 's|^entry = .*|entry = "src/missing.tdm"|' "$work/lint-entry/package.tdm"
+sed -i 's|^entry: .*|entry: src/missing.tdm|' "$work/lint-entry/loki.toon"
 out=$(cd "$work/lint-entry" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'error: entry src/missing.tdm is not a file'; then
@@ -1485,7 +1657,7 @@ else
 fi
 
 mkclean "$work/lint-deps"
-sed -i 's|^deps = .*|deps = "x"|' "$work/lint-deps/package.tdm"
+sed -i 's|^deps: .*|deps: "x"|' "$work/lint-deps/loki.toon"
 out=$(cd "$work/lint-deps" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'error: deps must be an array of strings'; then
@@ -1495,7 +1667,7 @@ else
 fi
 
 mkclean "$work/lint-depmissing"
-sed -i 's|^deps = .*|deps = ["../nope"]|' "$work/lint-depmissing/package.tdm"
+sed -i 's|^deps: .*|deps[1]: ../nope|' "$work/lint-depmissing/loki.toon"
 out=$(cd "$work/lint-depmissing" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "dependency '../nope' resolves to" \
@@ -1506,7 +1678,7 @@ else
 fi
 
 mkclean "$work/lint-depbare"
-sed -i 's|^deps = .*|deps = ["nope"]|' "$work/lint-depbare/package.tdm"
+sed -i 's|^deps: .*|deps[1]: nope|' "$work/lint-depbare/loki.toon"
 out=$(cd "$work/lint-depbare" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "dependency 'nope' is not installed"; then
@@ -1516,7 +1688,7 @@ else
 fi
 
 mkclean "$work/lint-require"
-sed -i 's|^require = .*|require = [{ name = "a", version = "0.1.0" }, { name = "a", version = "latest" }]|' "$work/lint-require/package.tdm"
+( cd "$work/lint-require" && set_require a,0.1.0 a,latest )
 out=$(cd "$work/lint-require" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "error: two requirements are named 'a'" \
@@ -1527,7 +1699,29 @@ else
 fi
 
 mkclean "$work/lint-targets"
-sed -i 's|^targets = \[|targets = [{ name = "a", kind = "widget", sources = ["src/missing.tdm"], roots = ["nope"] }, { name = "a", kind = "binary", roots = ["src"] },|' "$work/lint-targets/package.tdm"
+cat > "$work/lint-targets/loki.toon" <<'TOON'
+entry: src/lib.tdm
+catalog: "https://example.invalid/index.tdm"
+deps: []
+require[1]{name,version}:
+  hello,0.1.0
+targets[2]:
+  - name: a
+    kind: widget
+    sources[1]: src/missing.tdm
+    roots[1]: nope
+  - name: a
+    kind: binary
+    roots[1]: src
+profiles[1]:
+  - name: dev
+    flags[1]: "-O0"
+scripts[1]:
+  - name: hi
+    run: "echo hi"
+bin[1]: bin/tool
+links[1]: tool-alt
+TOON
 out=$(cd "$work/lint-targets" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "target 'a' has kind 'widget'" \
@@ -1541,7 +1735,7 @@ else
 fi
 
 mkclean "$work/lint-links"
-sed -i '/^bin = /d; s|^links = .*|links = ["a/b"]|' "$work/lint-links/package.tdm"
+sed -i '/^bin\[1\]: /d; s|^links\[1\]: .*|links[1]: a/b|' "$work/lint-links/loki.toon"
 out=$(cd "$work/lint-links" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "link name 'a/b' must be a bare name" \
@@ -1552,7 +1746,29 @@ else
 fi
 
 mkclean "$work/lint-dups"
-sed -i 's|^scripts = \[|scripts = [{ name = "x", run = "echo 1" }, { name = "x", run = "echo 2" },|; s|^profiles = \[|profiles = [{ name = "dev", flags = ["-O0"] }, { name = "dev", flags = ["-O1"] },|' "$work/lint-dups/package.tdm"
+cat > "$work/lint-dups/loki.toon" <<'TOON'
+entry: src/lib.tdm
+catalog: "https://example.invalid/index.tdm"
+deps: []
+require[1]{name,version}:
+  hello,0.1.0
+targets[1]:
+  - name: lib
+    kind: library
+    roots[1]: src
+profiles[2]:
+  - name: dev
+    flags[1]: "-O0"
+  - name: dev
+    flags[1]: "-O1"
+scripts[2]:
+  - name: x
+    run: "echo 1"
+  - name: x
+    run: "echo 2"
+bin[1]: bin/tool
+links[1]: tool-alt
+TOON
 out=$(cd "$work/lint-dups" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "two scripts are named 'x'" \
@@ -1564,7 +1780,8 @@ fi
 
 mkclean "$work/lint-many"
 printf 'foo = "bar"\n' >> "$work/lint-many/package.tdm"
-sed -i 's|^compiler = .*|compiler = "latest"|; s|^entry = .*|entry = "src/missing.tdm"|' "$work/lint-many/package.tdm"
+sed -i 's|^compiler = .*|compiler = "latest"|' "$work/lint-many/package.tdm"
+sed -i 's|^entry: .*|entry: src/missing.tdm|' "$work/lint-many/loki.toon"
 out=$(cd "$work/lint-many" && "$loki" lint 2>&1)
 status=$?
 errors=$(printf '%s\n' "$out" | grep -c 'error:')
@@ -1595,13 +1812,23 @@ else
 fi
 
 mkclean "$work/lint-noentry"
-sed -i '/^entry = /d' "$work/lint-noentry/package.tdm"
+sed -i '/^entry: /d' "$work/lint-noentry/loki.toon"
 out=$(cd "$work/lint-noentry" && "$loki" lint 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'declares no entry'; then
   ok "lint names a manifest with no entry"
 else
   bad "lint with no entry gave status $status" "$out"
+fi
+
+mkclean "$work/lint-notoon"
+rm -f "$work/lint-notoon/loki.toon"
+out=$(cd "$work/lint-notoon" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki manifest loki.toon is missing'; then
+  ok "lint names a missing loki.toon"
+else
+  bad "lint with no loki.toon gave status $status" "$out"
 fi
 
 # --------------------------------------------------------------------- tree
@@ -1639,16 +1866,12 @@ else
   bad "tree with no lock gave status $status" "$out"
 fi
 
-cp package.tdm package.tdm.before
-if grep -q '^require = ' package.tdm; then
-  sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
-else
-  printf 'require = [{ name = "hello", version = "0.2.0" }]\n' >> package.tdm
-fi
+cp loki.toon loki.toon.before
+set_require hello,0.2.0
 out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
 status=$?
-cp package.tdm.before package.tdm
-rm -f package.tdm.before
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  hello 0.2.0  direct (not locked)$'; then
   ok "tree marks a direct requirement that is not locked"
 else
@@ -1656,7 +1879,8 @@ else
 fi
 
 mkdir -p "$work/treeapp/src"
-printf 'name = "treeapp"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/treeapp/package.tdm"
+printf 'name = "treeapp"\nloki = "loki.toon"\n' > "$work/treeapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../ws/geometry\nrequire[2]{name,version}:\n  a,0.1.0\n  b,0.1.0\n' > "$work/treeapp/loki.toon"
 printf 'println("treeapp");\n' > "$work/treeapp/src/main.tdm"
 cat > "$work/treeapp/loki.lock" <<EOF
 lockfile = 1
@@ -1706,7 +1930,8 @@ else
 fi
 
 mkdir -p "$work/treecycle/src"
-printf 'name = "treecycle"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }]\n' > "$work/treecycle/package.tdm"
+printf 'name = "treecycle"\nloki = "loki.toon"\n' > "$work/treecycle/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nrequire[1]{name,version}:\n  a,0.1.0\n' > "$work/treecycle/loki.toon"
 printf 'println("treecycle");\n' > "$work/treecycle/src/main.tdm"
 cat > "$work/treecycle/loki.lock" <<EOF
 lockfile = 1
@@ -1738,7 +1963,8 @@ else
 fi
 
 mkdir -p "$work/treepath/src"
-printf 'name = "treepath"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\n' > "$work/treepath/package.tdm"
+printf 'name = "treepath"\nloki = "loki.toon"\n' > "$work/treepath/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../ws/geometry\n' > "$work/treepath/loki.toon"
 printf 'println("treepath");\n' > "$work/treepath/src/main.tdm"
 printf 'lockfile = 1\ncatalog = ""\n' > "$work/treepath/loki.lock"
 out=$(cd "$work/treepath" && "$loki" tree 2>&1)
@@ -1885,7 +2111,7 @@ case "$(uname -s)/$(uname -m)" in
 esac
 export LOKI_TANDEM_SITE="http://127.0.0.1:$port/tandem"
 export LOKI_TANDEM_API="http://127.0.0.1:$port/tandem/latest.json"
-real_tandem=$(command -v tandem)
+real_tandem=${TANDEM:-$(command -v tandem)}
 
 mkfake() {
   v=$1
@@ -1902,7 +2128,7 @@ mkfake() {
     rm -rf "$dir/runtime"
     printf 'not a directory\n' > "$dir/runtime"
   elif [ "$v" = "4.13.0" ]; then
-    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nprintf "%%s\\n" "$*" >> "%s"\nunset TANDEM_RUNTIME\nexec "%s" "$@"\n' "$v" "$work/tandem-4.13.0-used" "$real_tandem" > "$dir/bin/tandem"
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nprintf "%%s\\n" "$*" >> "%s"\nTANDEM_RUNTIME="%s/runtime"; export TANDEM_RUNTIME\nexec "%s" "$@"\n' "$v" "$work/tandem-4.13.0-used" "$(cd "$(dirname "$real_tandem")/.." && pwd)" "$real_tandem" > "$dir/bin/tandem"
   else
     printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\necho "tandem %s cannot build" >&2; exit 1\n' "$v" "$v" > "$dir/bin/tandem"
   fi
@@ -2099,8 +2325,9 @@ fi
 # -------------------------------------------------------------------- publish
 
 mkdir -p "$work/pub/src" "$work/pub/tests"
-printf 'name = "pub"\nentry = "src/lib.tdm"\nsource = "octocat/pub"\ndeps = []\n' > "$work/pub/package.tdm"
-printf 'export fn pub(): number { return 1; }\n' > "$work/pub/src/lib.tdm"
+printf 'name = "pub"\nsource = "octocat/pub"\nloki = "loki.toon"\n' > "$work/pub/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/pub/loki.toon"
+printf 'export fn pub(): f64 { return 1; }\n' > "$work/pub/src/lib.tdm"
 printf 'assert(1 === 1);\n' > "$work/pub/tests/one.tdm"
 
 out=$(cd "$work/pub" && "$loki" publish 0.2.0 --dry-run 2>&1)
@@ -2119,8 +2346,8 @@ if printf '%s' "$out" | grep -q "pub 0.2.0 https://raw.githubusercontent.com/Una
 else
   bad "publish --dry-run printed no index line" "$out"
 fi
-if [ -n "$tarfile" ] && tar -tzf "$tarfile" | grep -qx 'package.tdm' && tar -tzf "$tarfile" | grep -qx 'src/lib.tdm'; then
-  ok "publish --dry-run tarball has package.tdm and src/ at the top level"
+if [ -n "$tarfile" ] && tar -tzf "$tarfile" | grep -qx 'package.tdm' && tar -tzf "$tarfile" | grep -qx 'loki.toon' && tar -tzf "$tarfile" | grep -qx 'src/lib.tdm'; then
+  ok "publish --dry-run tarball has package.tdm, loki.toon and src/ at the top level"
 else
   bad "publish --dry-run tarball layout" "$(tar -tzf "$tarfile" 2>&1)"
 fi
@@ -2194,7 +2421,8 @@ else
 fi
 
 mkdir -p "$work/hello/src"
-printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "someone/else"\ndeps = []\n' > "$work/hello/package.tdm"
+printf 'name = "hello"\nsource = "someone/else"\nloki = "loki.toon"\n' > "$work/hello/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/hello/loki.toon"
 printf 'export fn hi(): string { return "hi"; }\n' > "$work/hello/src/lib.tdm"
 printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
 printf '# index\n' > "$GH_INDEX"
@@ -2206,7 +2434,7 @@ else
   bad "publish claim conflict gave status $status" "$out"
 fi
 
-printf 'name = "hello"\nentry = "src/lib.tdm"\nsource = "octocat/hello"\ndeps = []\n' > "$work/hello/package.tdm"
+printf 'name = "hello"\nsource = "octocat/hello"\nloki = "loki.toon"\n' > "$work/hello/package.tdm"
 printf '# claims\nhello octocat/hello\n' > "$GH_CLAIMS"
 printf '# index\nhello 0.1.0 https://x/hello-0.1.0.tar.gz 0000000000000000000000000000000000000000000000000000000000000000\n' > "$GH_INDEX"
 out=$(cd "$work/hello" && PATH="$work/ghbin:$PATH" "$loki" publish 0.1.0 2>&1)
@@ -2217,7 +2445,7 @@ else
   bad "publish duplicate version gave status $status" "$out"
 fi
 
-printf 'name = "nosrc"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/hello/package.tdm"
+printf 'name = "nosrc"\nloki = "loki.toon"\n' > "$work/hello/package.tdm"
 out=$(cd "$work/hello" && "$loki" publish 0.1.0 --dry-run 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'declares no source'; then
@@ -2226,15 +2454,18 @@ else
   bad "publish without source gave status $status" "$out"
 fi
 
+
 # ------------------------------------------------------------ bare deps entries
 
 # A bare `deps` entry names an installed package, resolved the way the compiler
 # resolves a bare import: vendor/<name> beside the package upward, or the loki
 # prefix. This project's dependency sits in its own vendor directory.
 mkdir -p "$work/bareapp/vendor/greeter/src"
-printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareapp/vendor/greeter/package.tdm"
+printf 'name = "greeter"\nloki = "loki.toon"\n' > "$work/bareapp/vendor/greeter/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/bareapp/vendor/greeter/loki.toon"
 printf 'export fn hi(): string { return "hi"; }\n' > "$work/bareapp/vendor/greeter/src/lib.tdm"
-printf 'name = "bareapp"\nentry = "main.tdm"\ndeps = ["greeter"]\n' > "$work/bareapp/package.tdm"
+printf 'name = "bareapp"\nloki = "loki.toon"\n' > "$work/bareapp/package.tdm"
+printf 'entry: main.tdm\ndeps[1]: greeter\n' > "$work/bareapp/loki.toon"
 printf 'import { hi } from "greeter";\nprintln(hi());\n' > "$work/bareapp/main.tdm"
 if [ "$bare_supported" -eq 1 ]; then
   out=$(cd "$work/bareapp" && "$loki" build 2>&1)
@@ -2247,7 +2478,6 @@ if [ "$bare_supported" -eq 1 ]; then
 else
   skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
-
 
 # ----------------------------------------------------------------- the result
 

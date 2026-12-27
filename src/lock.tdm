@@ -26,7 +26,7 @@ export interface PathDep {
 }
 
 export interface Lock {
-  version: number;
+  version: f64;
   catalog: string;
   packages: Locked[];
   paths: PathDep[];
@@ -291,9 +291,9 @@ export fn resolve(m: Manifest, previous: Lock, catalog: string): Lock {
       throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + lockedItem.version + " is locked");
     }
     let entry = lockedItem;
-    const vendored = u.join(m.dir, "vendor/" + lockedItem.name);
-    if (mf.exists(vendored)) {
-      const dep = mf.load(vendored);
+    const stored = u.storeEntry(lockedItem.sha256);
+    if (mf.exists(stored)) {
+      const dep = mf.load(stored);
       entry = withBins(lockedItem, dep.bins, dep.links);
     }
     lock.packages.push(entry);
@@ -320,7 +320,7 @@ fn containsName(items: string[], name: string): boolean {
 // names. Nothing is locked that nothing requires.
 export fn check(m: Manifest, lock: Lock, catalog: string): string {
   if (m.catalog.length > 0 && lock.catalog !== m.catalog) {
-    return "the catalog is " + m.catalog + " in package.tdm but " + lock.catalog + " in loki.lock";
+    return "the catalog is " + m.catalog + " in loki.toon but " + lock.catalog + " in loki.lock";
   }
   if (m.catalog.length === 0 && lock.catalog.length > 0 && lock.catalog !== catalog) {
     return "the catalog is " + catalog + " by default but " + lock.catalog + " in loki.lock";
@@ -329,11 +329,11 @@ export fn check(m: Manifest, lock: Lock, catalog: string): string {
   const queue: string[] = [];
   for (const r of m.requires) {
     if (!has(lock, r.name)) {
-      return r.name + " " + r.version + " is required in package.tdm but not locked";
+      return r.name + " " + r.version + " is required in loki.toon but not locked";
     }
     const entry = find(lock, r.name);
     if (!satisfies(r.version, entry.version)) {
-      return r.name + " " + r.version + " is required in package.tdm but " + entry.version + " is locked";
+      return r.name + " " + r.version + " is required in loki.toon but " + entry.version + " is locked";
     }
     if (!containsName(reachable, r.name)) {
       reachable.push(r.name);

@@ -102,10 +102,11 @@ const emptyDoc = parse("", "package.tdm");
 
 fn manifestFor(requires: mf.Req[], catalog: string, depDirs: string[]): mf.Manifest {
   return {
-    dir: "/tmp/loki-unit", file: "/tmp/loki-unit/package.tdm", name: "app", entry: "src/main.tdm",
+    dir: "/tmp/loki-unit", file: "/tmp/loki-unit/package.tdm", toonFile: "/tmp/loki-unit/loki.toon",
+    name: "app", version: "", entry: "src/main.tdm",
     compiler: "", catalog: catalog, source: "", deps: [], depDirs: depDirs,
     requires: requires, targets: [], scripts: [], profiles: ["dev"], flags: [[]],
-    bins: [], links: [], text: "", doc: emptyDoc,
+    bins: [], links: [], text: "", doc: emptyDoc, toon: null,
   };
 }
 
@@ -119,7 +120,7 @@ let catProblem = lock.check(manifestFor([mf.req("a", "0.1.0")], "https://other.e
 assert(contains(catProblem, "catalog"), catProblem);
 
 let missingRoot = lock.check(manifestFor([mf.req("a", "0.1.0"), mf.req("c", "0.1.0")], "https://cat.example/index.tdm", []), goodLock, "https://cat.example/index.tdm");
-assert(contains(missingRoot, "c 0.1.0 is required in package.tdm but not locked"), missingRoot);
+assert(contains(missingRoot, "c 0.1.0 is required in loki.toon but not locked"), missingRoot);
 
 const noB = lock.empty("https://cat.example/index.tdm");
 noB.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
@@ -426,7 +427,7 @@ assert(lint.warnings(lintFindings) === 1);
 const lintLines = lint.lines(lintFindings, "package.tdm");
 assert(lintLines.length === 2 && lintLines[0] === "package.tdm:3: error: unknown key 'x'" && lintLines[1] === "package.tdm:7: warning: no source", lintLines[0]);
 assert(lint.summary(lintFindings, "package.tdm") === "lint: 1 error(s), 1 warning(s) in package.tdm");
-assert(lint.summary([], "package.tdm") === "lint: package.tdm is clean");
+assert(lint.summary([], "package.tdm") === "lint: package.tdm clean");
 assert(lint.lines([lint.finding("error", 0, "no package.tdm in /x")], "package.tdm")[0] === "package.tdm: error: no package.tdm in /x");
 
 println("data: " + String(141) + " assertions ok");

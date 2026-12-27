@@ -20,12 +20,13 @@ import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
 import { V, field, strOf, strList } from "./data.tdm";
+import * as data from "./data.tdm";
 
 export interface Options {
   dir: string;
   profile: string;
   profileGiven: boolean;
-  jobs: number;
+  jobs: f64;
   target: string;
   locked: boolean;
   force: boolean;
@@ -52,7 +53,7 @@ export fn ctxFor(opts: Options): Ctx {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
-    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   if (!lock.exists(opts.dir)) {
@@ -61,6 +62,7 @@ export fn ctxFor(opts: Options): Ctx {
     }
     const fresh = lock.resolve(root, lock.empty(root.catalog), registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
+    ensureFarm(root, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
   const current = lock.read(opts.dir);
@@ -71,8 +73,10 @@ export fn ctxFor(opts: Options): Ctx {
     }
     const fresh = lock.resolve(root, current, registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
+    ensureFarm(root, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
+  ensureFarm(root, current);
   return { root: root, locked: current, opts: opts };
 }
 
@@ -86,11 +90,54 @@ export fn ctxLoose(opts: Options): Ctx {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
-    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   const current = lock.exists(opts.dir) ? lock.read(opts.dir) : lock.empty(root.catalog);
+  ensureFarm(root, current);
   return { root: root, locked: current, opts: opts };
+}
+
+// The project's link farm: `.loki/lib/<name>/package.tdm` is a two-line shim
+// naming the package and pointing `entry` at the real file -- a store entry
+// or a path dependency's source. No package source is copied into the
+// project; the compiler resolves bare imports through LOKI_PREFIX, which every
+// compiler child receives as this directory.
+export fn farmDir(root: Manifest): string {
+  return u.join(root.dir, ".loki");
+}
+
+export fn writeShim(libRoot: string, name: string, entryAbs: string): void {
+  const dir = u.join(libRoot, name);
+  fs.mkdir(dir, { recursive: true });
+  const text = "name = \"" + name + "\"\nentry = \"" + entryAbs + "\"\n";
+  const file = u.join(dir, "package.tdm");
+  if (fs.exists(file)) {
+    const old = fs.readFile(file);
+    if (old === text) { return; }
+  }
+  fs.writeFile(file, text);
+}
+
+// Resolves every dependency the way the compiler will see it. The store entries
+// are checked against the lock before their shims are written, so a tampered
+// store entry is never put in front of a build.
+export fn ensureFarm(m: Manifest, locked: Lock): void {
+  const libRoot = u.join(farmDir(m), "lib");
+  for (let i = 0; i < m.deps.length; i = i + 1) {
+    const dep = mf.load(m.depDirs[i]);
+    writeShim(libRoot, dep.name, u.abs(dep.entry, dep.dir));
+  }
+  for (const p of locked.packages) {
+    if (st.check(p.name, p.version, p.sha256, p.tree).length > 0) { continue; }
+    const dir = st.entryDir(p.sha256);
+    try {
+      const dep = mf.load(dir);
+      writeShim(libRoot, dep.name, u.abs(dep.entry, dep.dir));
+    } catch (e) {
+      // an entry that cannot be read is reported by the build's own check
+    }
+  }
 }
 
 fn buildCtx(ctx: Ctx): BuildCtx {
@@ -102,6 +149,7 @@ fn buildCtx(ctx: Ctx): BuildCtx {
     verbose: ctx.opts.verbose,
     force: ctx.opts.force,
     compiler: ctx.opts.compiler,
+    prefix: farmDir(ctx.root),
   };
 }
 
@@ -109,7 +157,7 @@ fn buildCtx(ctx: Ctx): BuildCtx {
 export interface Work {
   plan: Graph;
   stale: Unit[];
-  cached: number;
+  cached: f64;
 }
 
 fn workFor(ctx: Ctx, check: boolean): Work {
@@ -119,7 +167,7 @@ fn workFor(ctx: Ctx, check: boolean): Work {
   return { plan: plan, stale: stale, cached: plan.units.length - stale.length };
 }
 
-fn summary(profile: string, ms: number, total: number, rebuilt: number, cached: number): string {
+fn summary(profile: string, ms: f64, total: f64, rebuilt: f64, cached: f64): string {
   const when = u.secs(ms) + "s";
   if (rebuilt === 0) {
     return "    Finished " + profile + " in " + when + " (nothing to do, " + String(total) + " units up to date)";
@@ -143,7 +191,7 @@ fn saved(ctx: Ctx, plan: Graph): void {
   b.saveState(plan.buildDir, plan.units);
 }
 
-export async fn build(ctx: Ctx): number {
+export async fn build(ctx: Ctx): f64 {
   const t0 = Date.now();
   const work = workFor(ctx, false);
   if (work.stale.length === 0) {
@@ -163,7 +211,7 @@ export async fn build(ctx: Ctx): number {
   return 0;
 }
 
-export async fn check(ctx: Ctx): number {
+export async fn check(ctx: Ctx): f64 {
   const t0 = Date.now();
   const work = workFor(ctx, true);
   if (work.stale.length === 0) {
@@ -187,7 +235,7 @@ fn binaryTarget(ctx: Ctx): string {
   return mf.defaultBinary(ctx.root).name;
 }
 
-export async fn run(ctx: Ctx): number {
+export async fn run(ctx: Ctx): f64 {
   const target = binaryTarget(ctx);
   const t = mf.findTarget(ctx.root, target);
   if (t.kind !== "binary") {
@@ -205,7 +253,7 @@ export async fn run(ctx: Ctx): number {
   return u.attached(program, ctx.opts.rest, ctx.root.dir);
 }
 
-async fn buildTarget(ctx: Ctx, target: string): number {
+async fn buildTarget(ctx: Ctx, target: string): f64 {
   const t0 = Date.now();
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
   const state = b.loadState(plan.buildDir);
@@ -226,7 +274,7 @@ async fn buildTarget(ctx: Ctx, target: string): number {
 }
 
 // Builds every target of a kind, then runs each unit's binary in graph order.
-async fn runKind(ctx: Ctx, kind: string, label: string): number {
+async fn runKind(ctx: Ctx, kind: string, label: string): f64 {
   const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false));
   const targets = g.targetsOfKind(plan, kind);
   if (targets.length === 0) {
@@ -270,17 +318,17 @@ async fn runKind(ctx: Ctx, kind: string, label: string): number {
   return 0;
 }
 
-export async fn tests(ctx: Ctx): number {
+export async fn tests(ctx: Ctx): f64 {
   const code = await runKind(ctx, "test", "test");
   return code;
 }
 
-export async fn bench(ctx: Ctx): number {
+export async fn bench(ctx: Ctx): f64 {
   const code = await runKind(ctx, "benchmark", "bench");
   return code;
 }
 
-export fn clean(ctx: Ctx): number {
+export fn clean(ctx: Ctx): f64 {
   const base = u.join(ctx.root.dir, "build");
   if (!fs.exists(base)) {
     u.eline("loki: nothing to clean");
@@ -297,7 +345,7 @@ export fn clean(ctx: Ctx): number {
   return 0;
 }
 
-export fn list(ctx: Ctx): number {
+export fn list(ctx: Ctx): f64 {
   const lines: string[] = [];
   for (const p of ctx.locked.paths) {
     let entry = "";
@@ -309,9 +357,9 @@ export fn list(ctx: Ctx): number {
   }
   for (const p of ctx.locked.packages) {
     let entry = "";
-    const vendored = u.join(ctx.root.dir, "vendor/" + p.name);
-    if (fs.exists(u.join(vendored, "package.tdm"))) {
-      try { entry = mf.load(vendored).entry; } catch (e) { entry = ""; }
+    const stored = st.entryDir(p.sha256);
+    if (fs.exists(u.join(stored, "package.tdm"))) {
+      try { entry = mf.load(stored).entry; } catch (e) { entry = ""; }
     }
     lines.push(p.name + " " + p.version + " " + p.url + (entry.length > 0 ? "  entry " + entry : ""));
   }
@@ -333,7 +381,7 @@ fn depPathFor(root: Manifest, name: string): string {
 }
 
 // `why` explains the lock as it is: it never resolves or writes anything.
-export fn whyCmd(opts: Options): number {
+export fn whyCmd(opts: Options): f64 {
   if (opts.words.length === 0) {
     throw new Error("loki why needs a package name");
   }
@@ -387,7 +435,7 @@ export fn whyCmd(opts: Options): number {
   for (const r of root.requires) {
     if (r.name === name) {
       u.line(root.name + " requires " + r.name + " " + r.version);
-      u.eline("loki: " + name + " " + r.version + " is required in package.tdm but is not in loki.lock; run `loki install`");
+      u.eline("loki: " + name + " " + r.version + " is required in loki.toon but is not in loki.lock; run `loki install`");
       return 1;
     }
   }
@@ -396,7 +444,7 @@ export fn whyCmd(opts: Options): number {
 }
 
 // `tree` prints the lock as it is: it never resolves or writes anything.
-export fn treeCmd(opts: Options): number {
+export fn treeCmd(opts: Options): f64 {
   const root = mf.load(opts.dir);
   if (!lock.exists(opts.dir)) {
     throw new Error("loki tree: loki.lock is missing; run `loki install`");
@@ -406,10 +454,10 @@ export fn treeCmd(opts: Options): number {
   return 0;
 }
 
-export fn lintCmd(opts: Options): number {
+export fn lintCmd(opts: Options): f64 {
   const findings = lint.lintDir(opts.dir);
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
-  u.line(lint.summary(findings, "package.tdm"));
+  u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
   return 0;
 }
@@ -417,19 +465,13 @@ export fn lintCmd(opts: Options): number {
 // `verify` is the one command whose whole job is not lying: a path dependency
 // is named as unverified rather than reported clean, and it makes no network
 // call of any kind.
-export fn verify(ctx: Ctx): number {
-  let bad = 0;
-  let checked = 0;
+export fn verify(ctx: Ctx): f64 {
+  let bad: f64 = 0;
+  let checked: f64 = 0;
   for (const p of ctx.locked.packages) {
-    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
-    if (!fs.exists(dir)) {
-      u.eline("loki: " + p.name + " " + p.version + " is locked but vendor/" + p.name + " is missing — not verified");
-      bad = bad + 1;
-      continue;
-    }
-    const digest = lock.treeDigest(dir);
-    if (digest !== p.tree) {
-      u.eline("loki: vendor/" + p.name + " does not match the lock: expected " + p.tree + ", got " + digest + " — nothing was written");
+    const problem = st.check(p.name, p.version, p.sha256, p.tree);
+    if (problem.length > 0) {
+      u.eline("loki: " + problem);
       bad = bad + 1;
       continue;
     }
@@ -458,15 +500,15 @@ export fn verify(ctx: Ctx): number {
 
 // ---- where an install lands -------------------------------------------------
 
-// Packages are project-level: `loki install` puts modules in the project's own
-// `vendor/<name>/`, where the compiler already looks for a bare import, and any
-// `bin` artefacts under `<project>/.loki/`. A global install into $LOKI_PREFIX
-// (default ~/.loki) is experimental and happens only behind
-// --use-experimental-global-install.
+// Packages are project-level: `loki install` writes a shim in the project's
+// own `.loki/lib/<name>/` pointing at the shared store entry (or a path
+// dependency), and any `bin` artefacts under `<project>/.loki/`. A global
+// install into $LOKI_PREFIX (default ~/.loki) happens only behind --global
+// (or its old spelling --use-experimental-global-install).
 export interface InstallRoot {
   binRoot: string;  // apps/ and bin/ live here
   libRoot: string;  // <libRoot>/<name>/ is the module a bare import resolves
-  label: string;    // the path word used in messages: "vendor" or "lib"
+  label: string;    // the path word used in messages: ".loki/lib" or "lib"
   project: boolean;
 }
 
@@ -485,8 +527,8 @@ export fn installRoot(ctx: Ctx): InstallRoot {
   }
   return {
     binRoot: u.join(ctx.root.dir, ".loki"),
-    libRoot: u.join(ctx.root.dir, "vendor"),
-    label: "vendor",
+    libRoot: u.join(ctx.root.dir, ".loki/lib"),
+    label: ".loki/lib",
     project: true,
   };
 }
@@ -496,7 +538,7 @@ export fn installRoot(ctx: Ctx): InstallRoot {
 // The first `bin` is installed under the package's own name, any further one as
 // `<pkg>-<file>`; each `links` name points at the first -- the multicall shape,
 // one binary and the names it answers to.
-fn binName(pkg: string, bins: string[], i: number): string {
+fn binName(pkg: string, bins: string[], i: f64): string {
   if (i === 0) { return pkg; }
   return pkg + "-" + u.base(bins[i]);
 }
@@ -621,7 +663,7 @@ fn withBins(ctx: Ctx, run: string): string {
   }
   for (const p of ctx.locked.packages) {
     if (p.bins.length === 0) { continue; }
-    const dir = u.join(root.dir, "vendor/" + p.name);
+    const dir = st.entryDir(p.sha256);
     if (run === "install") { installOne(prefix, p.name, dir, p.bins, p.links); }
     if (run === "verify") {
       const problem = badLink(prefix, p.name, p.bins, p.links);
@@ -631,35 +673,23 @@ fn withBins(ctx: Ctx, run: string): string {
   return "";
 }
 
-// ---- installed modules: `<libRoot>/<name>/` so a bare import resolves ------
-
-fn copyTree(from: string, to: string): void {
-  fs.mkdir(to, { recursive: true });
-  const listing = fs.readdir(from, { withTypes: true });
-  for (let i = 0; i < listing.names.length; i++) {
-    const name = listing.names[i];
-    if (name === "build" || name === ".git" || name === ".loki" || name === "vendor") { continue; }
-    const src = from + "/" + name;
-    const dest = to + "/" + name;
-    let isDir = listing.types[i] === "dir";
-    if (listing.types[i] !== "dir" && listing.types[i] !== "file") {
-      const st = fs.stat(src);
-      isDir = st.isDirectory;
-    }
-    if (isDir) { copyTree(src, dest); continue; }
-    fs.cp(src, dest);
-  }
-}
+// ---- installed modules: `<libRoot>/<name>/package.tdm` shim --------------
 
 // A package a bare `import "<name>"` can find: the loader reads
-// `<libRoot>/<name>/package.tdm` and follows its `entry`. A package already
-// sitting there -- a fetched registry tree in the project's `vendor/` -- is
-// left alone rather than copied onto itself.
+// `<libRoot>/<name>/package.tdm` and follows its `entry`. The shim is two
+// lines pointing into the store (or at a path dependency); the package's
+// sources are never copied into the project.
 export fn installModule(root: InstallRoot, m: mf.Manifest): void {
   const dest = u.join(root.libRoot, m.name);
   if (u.clean(u.abs(m.dir, root.libRoot)) === u.clean(dest)) { return; }
-  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
-  copyTree(m.dir, dest);
+  if (!fs.exists(dest)) {
+    writeShim(root.libRoot, m.name, u.abs(m.entry, m.dir));
+    return;
+  }
+  let old = "";
+  try { old = mf.load(dest).entry; } catch (e) { old = ""; }
+  if (old === m.entry) { return; }
+  writeShim(root.libRoot, m.name, u.abs(m.entry, m.dir));
 }
 
 export fn uninstallModule(root: InstallRoot, name: string): void {
@@ -667,18 +697,29 @@ export fn uninstallModule(root: InstallRoot, name: string): void {
   if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
 }
 
+// A shim's entry: the `entry = "..."` line writeShim wrote.
+fn shimEntry(dir: string): string {
+  const file = u.join(dir, "package.tdm");
+  if (!fs.exists(file)) { return ""; }
+  try {
+    const doc = data.parseFile(file);
+    return strOf(field(doc.root, "entry"), "");
+  } catch (e) {
+    return "";
+  }
+}
+
 // "" when the module resolves or is not installed at all, else the reason a
 // bare import of it would fail.
 export fn badModule(root: InstallRoot, name: string): string {
   const dest = u.join(root.libRoot, name);
   if (!fs.exists(dest)) { return ""; }
-  try {
-    const installed = mf.load(dest);
-    if (!fs.exists(u.join(dest, installed.entry))) {
-      return root.label + "/" + name + "/" + installed.entry + " is missing, so a bare import of " + name + " will not resolve";
-    }
-  } catch (e) {
-    return root.label + "/" + name + " is not importable: " + String(e);
+  const entry = shimEntry(dest);
+  if (entry.length === 0) {
+    return root.label + "/" + name + " is not importable: its package.tdm names no entry";
+  }
+  if (!fs.exists(entry)) {
+    return root.label + "/" + name + "/" + entry + " is missing, so a bare import of " + name + " will not resolve";
   }
   return "";
 }
@@ -686,8 +727,8 @@ export fn badModule(root: InstallRoot, name: string): string {
 fn withModules(ctx: Ctx, run: string): string {
   const root = installRoot(ctx);
   const seen: string[] = [];
-  // Project-level install does not copy the project into its own vendor/: the
-  // project's files are already where a bare import of it resolves.
+  // Project-level install does not copy the project into its own .loki/lib:
+  // the project's files are already where a bare import of it resolves.
   if (run === "install" && !root.project) { installModule(root, ctx.root); }
   seen.push(ctx.root.name);
   for (const dir of ctx.root.depDirs) {
@@ -703,10 +744,10 @@ fn withModules(ctx: Ctx, run: string): string {
     let already = false;
     for (const n of seen) { if (n === p.name) { already = true; } }
     if (already) { continue; }
-    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    const dir = st.entryDir(p.sha256);
     if (run === "install") {
       if (!fs.exists(u.join(dir, "package.tdm"))) {
-        throw new Error("cannot install " + p.name + ": vendor/" + p.name + " has no package.tdm");
+        throw new Error("cannot install " + p.name + ": the store entry for " + p.sha256 + " is missing; run `loki install`");
       }
       installModule(root, mf.load(dir));
     }
@@ -750,14 +791,12 @@ fn removeInstalled(ctx: Ctx, pkg: string, bins: string[], links: string[]): void
   uninstallModule(root, pkg);
 }
 
-// Removes vendor trees, installed modules and bin links for packages and path
-// dependencies that are in `from` and not in `to`.
+// Removes installed modules and bin links for packages and path dependencies
+// that are in `from` and not in `to`. The shared store keeps its entries.
 fn pruneDiff(ctx: Ctx, from: Lock, to: Lock): void {
   for (const p of from.packages) {
     if (lockHasPackage(to, p.name)) { continue; }
     removeInstalled(ctx, p.name, p.bins, p.links);
-    const vdir = u.join(ctx.root.dir, "vendor/" + p.name);
-    if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
   }
   for (const p of from.paths) {
     if (lockHasPath(to, p.name)) { continue; }
@@ -789,7 +828,7 @@ fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
     let old = "";
     for (const q of previous.packages) { if (q.name === p.name) { old = q.version; } }
     if (old === p.version) { continue; }
-    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    const dir = st.entryDir(p.sha256);
     if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
@@ -803,32 +842,31 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
   for (const p of previous.packages) {
     let found = false;
     let nextVersion = "";
+    let nextSha = "";
     let nextBins: string[] = [];
     let nextLinks: string[] = [];
     for (const q of fresh.packages) {
-      if (q.name === p.name) { found = true; nextVersion = q.version; nextBins = q.bins; nextLinks = q.links; }
+      if (q.name === p.name) { found = true; nextVersion = q.version; nextSha = q.sha256; nextBins = q.bins; nextLinks = q.links; }
     }
     if (!found) {
       removeInstalled(ctx, p.name, p.bins, p.links);
-      const vdir = u.join(ctx.root.dir, "vendor/" + p.name);
-      if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
       continue;
     }
     if (nextVersion === p.version && sameStrings(p.bins, nextBins) && sameStrings(p.links, nextLinks)) { continue; }
     uninstallOne(root.binRoot, p.name, p.bins, p.links);
-    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    const dir = st.entryDir(nextSha);
     if (nextBins.length > 0) { installOne(root.binRoot, p.name, dir, nextBins, nextLinks); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
   for (const p of fresh.packages) {
     if (lockHasPackage(previous, p.name)) { continue; }
-    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    const dir = st.entryDir(p.sha256);
     if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
 }
 
-export fn install(ctx: Ctx): number {
+export fn install(ctx: Ctx): f64 {
   const previous = ctx.locked;
   if (ctx.opts.locked) {
     if (!lock.exists(ctx.opts.dir)) {
@@ -862,52 +900,7 @@ export fn install(ctx: Ctx): number {
   return 0;
 }
 
-// The `deps` array as the manifest should spell it, rendered where the old
-// value stood so every other byte -- comments included -- survives.
-fn renderArray(items: string[]): string {
-  let out = "[";
-  for (let i = 0; i < items.length; i++) {
-    if (i > 0) { out = out + ", "; }
-    out = out + "\"" + items[i] + "\"";
-  }
-  return out + "]";
-}
-
-fn withDeps(m: Manifest, deps: string[]): string {
-  for (const entry of m.doc.entries) {
-    if (entry.key !== "deps") { continue; }
-    const before = m.text.slice(0, entry.value.start);
-    const after = m.text.slice(entry.value.end);
-    return before + renderArray(deps) + after;
-  }
-  let text = m.text;
-  if (!u.endsWith(text, "\n")) { text = text + "\n"; }
-  return text + "deps = " + renderArray(deps) + "\n";
-}
-
-export fn renderRequires(items: Req[]): string {
-  if (items.length === 0) { return "[]"; }
-  let out = "[";
-  for (let i = 0; i < items.length; i++) {
-    if (i > 0) { out = out + ", "; }
-    out = out + "{ name = \"" + items[i].name + "\", version = \"" + items[i].version + "\" }";
-  }
-  return out + "]";
-}
-
-fn withRequires(m: Manifest, items: Req[]): string {
-  for (const entry of m.doc.entries) {
-    if (entry.key !== "require") { continue; }
-    const before = m.text.slice(0, entry.value.start);
-    const after = m.text.slice(entry.value.end);
-    return before + renderRequires(items) + after;
-  }
-  let text = m.text;
-  if (!u.endsWith(text, "\n")) { text = text + "\n"; }
-  return text + "require = " + renderRequires(items) + "\n";
-}
-
-fn registryAdd(ctx: Ctx, arg: string): number {
+fn registryAdd(ctx: Ctx, arg: string): f64 {
   let name = arg;
   let asked = "";
   const at = arg.indexOf("@");
@@ -936,14 +929,14 @@ fn registryAdd(ctx: Ctx, arg: string): number {
     pruneDiff(ctx, fresh, ctx.locked);
     throw e;
   }
-  fs.writeFile(ctx.root.file, withRequires(ctx.root, requires));
+  mf.saveToon(next);
   lock.write(ctx.root.dir, fresh);
   const said = asked === "rolling" ? "rolling (resolved " + entry.version + ")" : entry.version;
   u.eline("     Added " + name + " " + said + " from " + cat.source);
   return 0;
 }
 
-export fn add(ctx: Ctx, arg: string): number {
+export fn add(ctx: Ctx, arg: string): f64 {
   if (arg.length === 0) {
     throw new Error("loki add needs a registry package name or a path dependency, for example `loki add ansi` or `loki add ../geometry`");
   }
@@ -962,7 +955,7 @@ export fn add(ctx: Ctx, arg: string): number {
   deps.push(arg);
   deps.sort();
   const depDirs: string[] = [];
-  for (const d of deps) { depDirs.push(u.abs(d, ctx.root.dir)); }
+  for (const d of deps) { depDirs.push(mf.resolveDep(d, ctx.root.dir)); }
   const next = mf.withDepsList(ctx.root, deps, depDirs);
   const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
   try {
@@ -971,13 +964,13 @@ export fn add(ctx: Ctx, arg: string): number {
     pruneDiff(ctx, fresh, ctx.locked);
     throw e;
   }
-  fs.writeFile(ctx.root.file, withDeps(ctx.root, deps));
+  mf.saveToon(next);
   lock.write(ctx.root.dir, fresh);
   u.eline("     Added " + dep.name + " (" + arg + ")");
   return 0;
 }
 
-export fn remove(ctx: Ctx, name: string): number {
+export fn remove(ctx: Ctx, name: string): f64 {
   if (name.length === 0) {
     throw new Error("loki remove needs the name of a dependency");
   }
@@ -992,10 +985,10 @@ export fn remove(ctx: Ctx, name: string): number {
       if (i !== pathIndex) { keep.push(ctx.root.deps[i]); }
     }
     const depDirs: string[] = [];
-    for (const d of keep) { depDirs.push(u.abs(d, ctx.root.dir)); }
+    for (const d of keep) { depDirs.push(mf.resolveDep(d, ctx.root.dir)); }
     const next = mf.withDepsList(ctx.root, keep, depDirs);
     const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
-    fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
+    mf.saveToon(next);
     lock.write(ctx.root.dir, fresh);
     pruneDiff(ctx, ctx.locked, fresh);
     u.eline("     Removed " + name);
@@ -1010,14 +1003,14 @@ export fn remove(ctx: Ctx, name: string): number {
   if (!required) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
   const next = mf.withRequiresList(ctx.root, keepReq);
   const fresh = registry.resolve(next, ctx.locked, false);
-  fs.writeFile(ctx.root.file, withRequires(ctx.root, keepReq));
+  mf.saveToon(next);
   lock.write(ctx.root.dir, fresh);
   pruneDiff(ctx, ctx.locked, fresh);
   u.eline("     Removed " + name);
   return 0;
 }
 
-export fn update(ctx: Ctx): number {
+export fn update(ctx: Ctx): f64 {
   const previous = ctx.locked;
   const fresh = registry.resolve(ctx.root, previous, true);
   const written = lock.write(ctx.opts.dir, fresh);
@@ -1031,7 +1024,7 @@ export fn update(ctx: Ctx): number {
   return 0;
 }
 
-export fn store(words: string[]): number {
+export fn store(words: string[]): f64 {
   const root = st.root();
   const action = words.length > 0 ? words[0] : "";
   if (action === "clean") {
@@ -1069,7 +1062,7 @@ fn claimsFor(catalogUrl: string): string {
   return String(res.body);
 }
 
-export fn searchCmd(dir: string, words: string[]): number {
+export fn searchCmd(dir: string, words: string[]): f64 {
   const term = words.length > 0 ? words[0] : "";
   const url = catalogFor(dir);
   const cat = catalog.load(url);
@@ -1083,7 +1076,7 @@ export fn searchCmd(dir: string, words: string[]): number {
   return 0;
 }
 
-export fn infoCmd(dir: string, words: string[]): number {
+export fn infoCmd(dir: string, words: string[]): f64 {
   if (words.length === 0) {
     throw new Error("loki info needs a package name");
   }
@@ -1099,9 +1092,9 @@ export fn infoCmd(dir: string, words: string[]): number {
   return 0;
 }
 
-fn doctorVendor(root: Manifest, current: Lock, checks: doc.Check[]): void {
+fn doctorLocked(root: Manifest, current: Lock, checks: doc.Check[]): void {
   if (current.packages.length === 0) {
-    checks.push(doc.check("vendor", true, "no locked packages"));
+    checks.push(doc.check("locked", true, "no locked packages"));
     return;
   }
   let missing = 0;
@@ -1109,29 +1102,22 @@ fn doctorVendor(root: Manifest, current: Lock, checks: doc.Check[]): void {
   let firstMissing = "";
   let firstTampered = "";
   for (const p of current.packages) {
-    const vdir = u.join(root.dir, "vendor/" + p.name);
-    if (!fs.exists(vdir)) {
+    const problem = st.check(p.name, p.version, p.sha256, p.tree);
+    if (problem.length === 0) { continue; }
+    if (!fs.exists(st.entryDir(p.sha256))) {
       missing = missing + 1;
       if (firstMissing.length === 0) { firstMissing = p.name; }
-      continue;
-    }
-    let digest = "";
-    try {
-      digest = lock.treeDigest(vdir);
-    } catch (e) {
-      digest = "";
-    }
-    if (digest !== p.tree) {
+    } else {
       tampered = tampered + 1;
       if (firstTampered.length === 0) { firstTampered = p.name; }
     }
   }
   if (missing > 0) {
-    checks.push(doc.check("vendor", false, String(missing) + " locked package(s) missing from vendor/ (first: " + firstMissing + "); run `loki install`"));
+    checks.push(doc.check("locked", false, String(missing) + " locked package(s) missing from the store (first: " + firstMissing + "); run `loki install`"));
   } else if (tampered > 0) {
-    checks.push(doc.check("vendor", false, String(tampered) + " vendor tree(s) do not match the lock (first: " + firstTampered + "); run `loki install`"));
+    checks.push(doc.check("locked", false, String(tampered) + " store tree(s) do not match the lock (first: " + firstTampered + "); run `loki install`"));
   } else {
-    checks.push(doc.check("vendor", true, String(current.packages.length) + " locked tree(s) match loki.lock"));
+    checks.push(doc.check("locked", true, String(current.packages.length) + " locked tree(s) match loki.lock"));
   }
 }
 
@@ -1204,7 +1190,7 @@ async fn catalogDetail(url: string): string {
   return String(cat.entries.length) + " entries at " + cat.source;
 }
 
-async fn doctorCatalog(root: Manifest, checks: doc.Check[]): number {
+async fn doctorCatalog(root: Manifest, checks: doc.Check[]): f64 {
   if (root.requires.length === 0 && root.catalog.length === 0) {
     checks.push(doc.check("catalog", true, "no registry requirements"));
     return 0;
@@ -1218,7 +1204,7 @@ async fn doctorCatalog(root: Manifest, checks: doc.Check[]): number {
   return 0;
 }
 
-async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): number {
+async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): f64 {
   const depManifests: Manifest[] = [];
   const depProblems: string[] = [];
   for (const d of root.depDirs) {
@@ -1260,7 +1246,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): numb
     } else {
       checks.push(doc.check("lock", true, String(current.packages.length) + " package(s), " + String(current.paths.length) + " path dependency(ies)"));
     }
-    doctorVendor(root, current, checks);
+    doctorLocked(root, current, checks);
   }
 
   const ctx: Ctx = { root: root, locked: current, opts: opts };
@@ -1270,7 +1256,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): numb
   return 0;
 }
 
-export async fn doctor(opts: Options): number {
+export async fn doctor(opts: Options): f64 {
   const checks: doc.Check[] = [];
   const dir = opts.dir;
 
@@ -1322,7 +1308,7 @@ export async fn doctor(opts: Options): number {
   return 0;
 }
 
-export fn script(ctx: Ctx, name: string): number {
+export fn script(ctx: Ctx, name: string): f64 {
   if (ctx.root.scripts.length === 0) {
     throw new Error(ctx.root.name + " defines no scripts");
   }

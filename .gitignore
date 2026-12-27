@@ -2,3 +2,6 @@
 /build/
 examples/workspace/*/build/
 /src/stamp.tdm
+
+/.loki/
+examples/workspace/*/.loki/

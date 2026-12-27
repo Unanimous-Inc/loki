@@ -116,7 +116,7 @@ export fn pickExact(cat: Catalog, name: string, version: string): Entry {
   throw new Error("catalog: " + name + " has no version " + version + " (have: " + seen + ")");
 }
 
-fn compareVersions(a: string, b: string): number {
+fn compareVersions(a: string, b: string): f64 {
   const x = triple(a);
   const y = triple(b);
   for (let i = 0; i < 3; i++) {
@@ -126,8 +126,8 @@ fn compareVersions(a: string, b: string): number {
   return 0;
 }
 
-fn triple(v: string): number[] {
-  const out: number[] = [0, 0, 0];
+fn triple(v: string): f64[] {
+  const out: f64[] = [0, 0, 0];
   const parts = v.split(".");
   for (let i = 0; i < 3 && i < parts.length; i++) {
     const n = Number(parts[i]);

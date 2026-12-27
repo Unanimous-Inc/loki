@@ -1,6 +1,6 @@
-export fn mmPerInch(): number { return 25.4; }
+export fn mmPerInch(): f64 { return 25.4; }
 
-export fn inchesToMm(inches: number): number {
+export fn inchesToMm(inches: f64): f64 {
   return inches * mmPerInch();
 }
 // leaf change 2

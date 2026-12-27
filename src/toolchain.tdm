@@ -76,10 +76,10 @@ export fn normalizeVersion(text: string): string {
 }
 
 // Numeric part only, for the supported floor: 4.12.0-SNAPSHOT-1 counts as 4.12.0.
-fn triple(v: string): number[] {
+fn triple(v: string): f64[] {
   const clean = v.split("-")[0];
   const parts = clean.split(".");
-  const out: number[] = [0, 0, 0];
+  const out: f64[] = [0, 0, 0];
   for (let i = 0; i < 3 && i < parts.length; i++) {
     const n = Number(parts[i]);
     if (!Number.isInteger(n)) { return [0, 0, 0]; }
@@ -88,7 +88,7 @@ fn triple(v: string): number[] {
   return out;
 }
 
-export fn compare(a: string, b: string): number {
+export fn compare(a: string, b: string): f64 {
   const x = triple(a);
   const y = triple(b);
   for (let i = 0; i < 3; i++) {
@@ -341,7 +341,7 @@ fn latestVersion(): string {
   return normalizeVersion(tag);
 }
 
-fn install(versionArg: string): number {
+fn install(versionArg: string): f64 {
   let version = "";
   if (versionArg.length === 0 || versionArg === "latest") {
     version = latestVersion();
@@ -432,7 +432,7 @@ fn install(versionArg: string): number {
   return 0;
 }
 
-fn use(versionArg: string, dir: string): number {
+fn use(versionArg: string, dir: string): f64 {
   const version = normalizeVersion(versionArg);
   if (binaryFor(version).length === 0) {
     throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
@@ -444,7 +444,7 @@ fn use(versionArg: string, dir: string): number {
   return 0;
 }
 
-fn setDefault(versionArg: string): number {
+fn setDefault(versionArg: string): f64 {
   const version = normalizeVersion(versionArg);
   if (binaryFor(version).length === 0) {
     throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
@@ -455,7 +455,7 @@ fn setDefault(versionArg: string): number {
   return 0;
 }
 
-fn uninstall(versionArg: string): number {
+fn uninstall(versionArg: string): f64 {
   const version = normalizeVersion(versionArg);
   const dest = u.join(tandemDir(), version);
   if (!fs.exists(dest)) {
@@ -474,7 +474,7 @@ fn uninstall(versionArg: string): number {
   return 0;
 }
 
-fn list(): number {
+fn list(): f64 {
   const versions = installed();
   if (versions.length === 0) {
     u.line("no Tandem versions installed in " + tandemDir() + " (install one with `loki tandem install latest`)");
@@ -494,7 +494,7 @@ fn list(): number {
   return 0;
 }
 
-fn current(dir: string): number {
+fn current(dir: string): f64 {
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) {
     const v = probeOrThrow(env, "TANDEM=" + env);
@@ -525,7 +525,7 @@ fn current(dir: string): number {
   return 0;
 }
 
-export fn command(dir: string, words: string[]): number {
+export fn command(dir: string, words: string[]): f64 {
   if (words.length === 0) {
     u.line("Usage: loki tandem <install|list|use|default|current|uninstall> [version]");
     return 0;

@@ -1,6 +1,14 @@
-// `package.tdm`: the one file the compiler already reads, extended with the
-// half a build system needs -- targets, per-profile compiler flags and named
-// scripts -- instead of a second manifest beside it.
+// A package is two files:
+//
+//   package.tdm  metadata the compiler and the catalog read: name, version,
+//                the minimum Tandem version, the source repository, and the
+//                path to the loki manifest.
+//   loki.toon    everything loki installs and builds from -- entry, targets,
+//                profiles, scripts, path and registry dependencies, bin, links
+//                -- in TOON.
+//
+// `package.tdm` used to carry all of it; the split keeps the compiler's file
+// small and gives loki's install information one readable, canonical home.
 
 import { V, Doc, field, has, strOf, strList, parseFile } from "./data.tdm";
 import * as u from "./util.tdm";
@@ -43,12 +51,14 @@ export fn isVersion(v: string): boolean {
 export interface Manifest {
   dir: string;      // absolute, cleaned
   file: string;     // absolute path of package.tdm
+  toonFile: string; // absolute path of loki.toon (or whatever package.tdm names)
   name: string;
+  version: string;  // package metadata; the catalog's index carries the version published
   entry: string;
   compiler: string;
   catalog: string;
   source: string;   // "owner/repo" on GitHub: who owns this package's name
-  deps: string[];   // as written in the manifest
+  deps: string[];   // as written in loki.toon
   depDirs: string[];// resolved against `dir`
   requires: Req[];
   targets: Target[];
@@ -57,8 +67,9 @@ export interface Manifest {
   flags: string[][];
   bins: string[];    // executables this package installs (`bin`)
   links: string[];   // extra names that point at the first of them (`links`)
-  text: string;     // the file's bytes, for commands that edit one entry
+  text: string;     // package.tdm's bytes
   doc: Doc;
+  toon: any;        // parsed loki.toon, the source of truth for install information
 }
 
 export fn target(name: string, kind: string, sources: string[], roots: string[]): Target {
@@ -73,28 +84,6 @@ export fn req(name: string, version: string): Req {
   return { name: name, version: version };
 }
 
-// A copy of the manifest with a different `require` list, for resolving a
-// change before anything is written to disk.
-export fn withRequiresList(m: Manifest, requires: Req[]): Manifest {
-  return {
-    dir: m.dir, file: m.file, name: m.name, entry: m.entry, compiler: m.compiler,
-    catalog: m.catalog, source: m.source, deps: m.deps, depDirs: m.depDirs,
-    requires: requires, targets: m.targets, scripts: m.scripts, profiles: m.profiles,
-    flags: m.flags, bins: m.bins, links: m.links, text: m.text, doc: m.doc,
-  };
-}
-
-// A copy of the manifest with a different `deps` list and its resolved
-// directories, for resolving a change before anything is written to disk.
-export fn withDepsList(m: Manifest, deps: string[], depDirs: string[]): Manifest {
-  return {
-    dir: m.dir, file: m.file, name: m.name, entry: m.entry, compiler: m.compiler,
-    catalog: m.catalog, source: m.source, deps: deps, depDirs: depDirs,
-    requires: m.requires, targets: m.targets, scripts: m.scripts, profiles: m.profiles,
-    flags: m.flags, bins: m.bins, links: m.links, text: m.text, doc: m.doc,
-  };
-}
-
 export fn kinds(): string {
   return "library, binary, test, benchmark";
 }
@@ -107,24 +96,29 @@ export fn exists(dir: string): boolean {
   return fs.exists(fileFor(dir));
 }
 
-fn atLine(text: string, offset: number): number {
-  let line = 1;
-  let i = 0;
-  while (i < offset && i < text.length) {
-    if (text[i] === "\n") { line = line + 1; }
-    i = i + 1;
-  }
-  return line;
+// A copy of the manifest with a different `require` list, for resolving a
+// change before anything is written to disk.
+export fn withRequiresList(m: Manifest, requires: Req[]): Manifest {
+  return {
+    dir: m.dir, file: m.file, toonFile: m.toonFile, name: m.name, version: m.version,
+    entry: m.entry, compiler: m.compiler, catalog: m.catalog, source: m.source,
+    deps: m.deps, depDirs: m.depDirs, requires: requires, targets: m.targets,
+    scripts: m.scripts, profiles: m.profiles, flags: m.flags, bins: m.bins,
+    links: m.links, text: m.text, doc: m.doc, toon: m.toon,
+  };
 }
 
-fn knownKey(k: string): boolean {
-  if (k === "name" || k === "entry" || k === "deps" || k === "require") { return true; }
-  if (k === "compiler" || k === "catalog" || k === "source") { return true; }
-  if (k === "targets" || k === "scripts" || k === "profiles") { return true; }
-  if (k === "bin" || k === "links") { return true; }
-  return false;
+// A copy of the manifest with a different `deps` list and its resolved
+// directories, for resolving a change before anything is written to disk.
+export fn withDepsList(m: Manifest, deps: string[], depDirs: string[]): Manifest {
+  return {
+    dir: m.dir, file: m.file, toonFile: m.toonFile, name: m.name, version: m.version,
+    entry: m.entry, compiler: m.compiler, catalog: m.catalog, source: m.source,
+    deps: deps, depDirs: depDirs, requires: m.requires, targets: m.targets,
+    scripts: m.scripts, profiles: m.profiles, flags: m.flags, bins: m.bins,
+    links: m.links, text: m.text, doc: m.doc, toon: m.toon,
+  };
 }
-
 
 // A path dependency is resolved against the package; a bare name is an
 // installed package, found the same way the compiler's loader finds one:
@@ -165,6 +159,52 @@ export fn resolveDep(dep: string, dir: string): string {
     + "` to install it");
 }
 
+fn atLine(text: string, offset: f64): f64 {
+  let line: f64 = 1;
+  let i: f64 = 0;
+  while (i < offset && i < text.length) {
+    if (text[i] === "\n") { line = line + 1; }
+    i = i + 1;
+  }
+  return line;
+}
+
+fn knownMeta(k: string): boolean {
+  if (k === "name" || k === "version" || k === "source") { return true; }
+  if (k === "compiler" || k === "loki") { return true; }
+  return false;
+}
+
+// --- reading loki.toon through the TOON host --------------------------------
+
+fn tstr(obj: any, key: string, fallback: string): string {
+  const v: any = obj[key];
+  if (v === undefined || v === null) { return fallback; }
+  return String(v);
+}
+
+fn tlist(obj: any, key: string, where: string): string[] {
+  const out: string[] = [];
+  const a: any = obj[key];
+  if (a === undefined || a === null) { return out; }
+  if (!Array.isArray(a)) {
+    throw new Error(where + ": " + key + " must be an array");
+  }
+  for (const item of a) { out.push(String(item)); }
+  return out;
+}
+
+fn tobjs(obj: any, key: string, where: string): any[] {
+  const out: any[] = [];
+  const a: any = obj[key];
+  if (a === undefined || a === null) { return out; }
+  if (!Array.isArray(a)) {
+    throw new Error(where + ": " + key + " must be an array of objects");
+  }
+  for (const item of a) { out.push(item); }
+  return out;
+}
+
 export fn load(dirIn: string): Manifest {
   const dir = u.clean(dirIn);
   const file = fileFor(dir);
@@ -176,9 +216,10 @@ export fn load(dirIn: string): Manifest {
   const root: V = doc.root;
 
   for (const entry of doc.entries) {
-    if (!knownKey(entry.key)) {
+    if (!knownMeta(entry.key)) {
       throw new Error("package.tdm:" + String(atLine(text, entry.value.start))
-        + ": unknown key '" + entry.key + "' (name, entry, deps, require, compiler, catalog, source, targets, scripts, profiles, bin, links)");
+        + ": unknown key '" + entry.key + "' (package metadata: name, version, source, compiler, loki;"
+        + " install information lives in loki.toon)");
     }
   }
 
@@ -186,18 +227,29 @@ export fn load(dirIn: string): Manifest {
   if (name.length === 0) {
     throw new Error("package.tdm: a package needs a name");
   }
-  const entryNode = field(root, "entry");
-  if (entryNode.kind === "none") {
-    throw new Error("package.tdm: " + name + " declares no entry — a bare import of \"" + name
-      + "\" has nothing to resolve to; add `entry = \"src/lib.tdm\"`");
+
+  let toonRel = strOf(field(root, "loki"), "");
+  if (toonRel.length === 0) { toonRel = "loki.toon"; }
+  const toonFile = u.join(dir, toonRel);
+  if (fs.exists(toonFile) === false) {
+    throw new Error("package.tdm: " + name + " has no loki manifest: " + toonRel
+      + " is missing (a package carries loki.toon beside package.tdm with its entry, targets and install information)");
   }
-  const entry = strOf(entryNode, "");
+  let tok: any = null;
+  try {
+    tok = TOON.parse(fs.readFile(toonFile));
+  } catch (e) {
+    throw new Error("loki.toon: " + name + ": " + String(e));
+  }
+  const where = "loki.toon: " + name;
+
+  const entry = tstr(tok, "entry", "");
   if (entry.length === 0) {
-    throw new Error("package.tdm: " + name + " has an empty entry; name the module a bare import of \""
-      + name + "\" resolves to");
+    throw new Error(where + " declares no entry — a bare import of \"" + name
+      + "\" has nothing to resolve to; add `entry: src/lib.tdm`");
   }
   if (!fs.exists(u.join(dir, entry))) {
-    throw new Error("package.tdm: " + name + "'s entry " + entry + " is not a file in " + dir);
+    throw new Error(where + ": entry " + entry + " is not a file in " + dir);
   }
 
   const source = strOf(field(root, "source"), "");
@@ -205,92 +257,67 @@ export fn load(dirIn: string): Manifest {
     throw new Error("package.tdm: source must be a GitHub repository as \"owner/repo\", got '" + source + "'");
   }
 
-  const deps = strList(field(root, "deps"));
+  const deps = tlist(tok, "deps", where);
   const depDirs: string[] = [];
   for (const dep of deps) { depDirs.push(resolveDep(dep, dir)); }
 
   const requires: Req[] = [];
-  const requireNode = field(root, "require");
-  if (requireNode.kind === "arr") {
-    for (const item of requireNode.items) {
-      const rn = strOf(field(item, "name"), "");
-      if (rn.length === 0) { throw new Error("package.tdm: a require entry needs a name"); }
-      const rv = strOf(field(item, "version"), "");
-      if (rv.length === 0) {
-        throw new Error("package.tdm: " + rn + " needs a version (an exact version like \"1.2.0\", or \"rolling\")");
-      }
-      if (!isRolling(rv) && !isVersion(rv)) {
-        throw new Error("package.tdm: " + rn + " has version '" + rv
-          + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\"");
-      }
-      requires.push(req(rn, rv));
+  for (const item of tobjs(tok, "require", where)) {
+    const rn = tstr(item, "name", "");
+    if (rn.length === 0) { throw new Error(where + ": a require entry needs a name"); }
+    const rv = tstr(item, "version", "");
+    if (rv.length === 0) {
+      throw new Error(where + ": " + rn + " needs a version (an exact version like \"1.2.0\", or \"rolling\")");
     }
-  } else if (requireNode.kind !== "none") {
-    throw new Error("package.tdm: require must be an array of { name = \"...\", version = \"...\" }");
+    if (!isRolling(rv) && !isVersion(rv)) {
+      throw new Error(where + ": " + rn + " has version '" + rv
+        + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\"");
+    }
+    requires.push(req(rn, rv));
   }
 
   const targets: Target[] = [];
-  const targetsNode = field(root, "targets");
-  if (targetsNode.kind === "arr") {
-    const seen: string[] = [];
-    for (const item of targetsNode.items) {
-      const tn = strOf(field(item, "name"), "");
-      if (tn.length === 0) { throw new Error("package.tdm: a target needs a name"); }
-      for (const s of seen) {
-        if (s === tn) { throw new Error("package.tdm: two targets are named '" + tn + "'"); }
-      }
-      seen.push(tn);
-      const kind = strOf(field(item, "kind"), "binary");
-      if (kind !== "library" && kind !== "binary" && kind !== "test" && kind !== "benchmark") {
-        throw new Error("package.tdm: target '" + tn + "' has kind '" + kind + "', which is not one of: " + kinds());
-      }
-      const sources = strList(field(item, "sources"));
-      const roots = strList(field(item, "roots"));
-      if (sources.length === 0 && roots.length === 0) {
-        throw new Error("package.tdm: target '" + tn + "' names no sources and no roots");
-      }
-      if (kind !== "library" && sources.length === 0) {
-        throw new Error("package.tdm: target '" + tn + "' is a " + kind + " and needs at least one source");
-      }
-      if (kind === "library" && sources.length === 0 && roots.length > 0) {
-        // a library with roots only checks every .tdm under them
-      }
-      targets.push(target(tn, kind, sources, roots));
+  for (const item of tobjs(tok, "targets", where)) {
+    const tn = tstr(item, "name", "");
+    if (tn.length === 0) { throw new Error(where + ": a target needs a name"); }
+    for (const s of targets) {
+      if (s.name === tn) { throw new Error(where + ": two targets are named '" + tn + "'"); }
     }
-  } else if (targetsNode.kind !== "none") {
-    throw new Error("package.tdm: targets must be an array of { name, kind, sources, roots }");
+    const kind = tstr(item, "kind", "binary");
+    if (kind !== "library" && kind !== "binary" && kind !== "test" && kind !== "benchmark") {
+      throw new Error(where + ": target '" + tn + "' has kind '" + kind + "', which is not one of: " + kinds());
+    }
+    const sources = tlist(item, "sources", where);
+    const roots = tlist(item, "roots", where);
+    if (sources.length === 0 && roots.length === 0) {
+      throw new Error(where + ": target '" + tn + "' names no sources and no roots");
+    }
+    if (kind !== "library" && sources.length === 0) {
+      throw new Error(where + ": target '" + tn + "' is a " + kind + " and needs at least one source");
+    }
+    targets.push(target(tn, kind, sources, roots));
   }
   if (targets.length === 0) {
     targets.push(target(name, "binary", [entry], [u.dir(entry)]));
   }
 
   const scripts: Script[] = [];
-  const scriptsNode = field(root, "scripts");
-  if (scriptsNode.kind === "arr") {
-    for (const item of scriptsNode.items) {
-      const sn = strOf(field(item, "name"), "");
-      const run = strOf(field(item, "run"), "");
-      if (sn.length === 0 || run.length === 0) {
-        throw new Error("package.tdm: a script needs a name and a run command");
-      }
-      scripts.push(script(sn, run));
+  for (const item of tobjs(tok, "scripts", where)) {
+    const sn = tstr(item, "name", "");
+    const run = tstr(item, "run", "");
+    if (sn.length === 0 || run.length === 0) {
+      throw new Error(where + ": a script needs a name and a run command");
     }
-  } else if (scriptsNode.kind !== "none") {
-    throw new Error("package.tdm: scripts must be an array of { name, run }");
+    scripts.push(script(sn, run));
   }
 
   const profiles: string[] = [];
   const flags: string[][] = [];
-  const profilesNode = field(root, "profiles");
-  if (profilesNode.kind === "arr") {
-    for (const item of profilesNode.items) {
-      const pn = strOf(field(item, "name"), "");
-      if (pn.length === 0) { throw new Error("package.tdm: a profile needs a name"); }
-      profiles.push(pn);
-      flags.push(strList(field(item, "flags")));
-    }
-  } else if (profilesNode.kind !== "none") {
-    throw new Error("package.tdm: profiles must be an array of { name, flags }");
+  for (const item of tobjs(tok, "profiles", where)) {
+    const pn = tstr(item, "name", "");
+    if (pn.length === 0) { throw new Error(where + ": a profile needs a name"); }
+    profiles.push(pn);
+    flags.push(tlist(item, "flags", where));
   }
   if (profiles.length === 0) {
     profiles.push("dev");
@@ -299,24 +326,26 @@ export fn load(dirIn: string): Manifest {
     flags.push(["-O3"]);
   }
 
-  const bins = strList(field(root, "bin"));
-  const links = strList(field(root, "links"));
+  const bins = tlist(tok, "bin", where);
+  const links = tlist(tok, "links", where);
   for (const link of links) {
     if (link.length === 0 || link.indexOf("/") >= 0) {
-      throw new Error("package.tdm: link name '" + link + "' must be a bare name");
+      throw new Error(where + ": link name '" + link + "' must be a bare name");
     }
   }
   if (links.length > 0 && bins.length === 0) {
-    throw new Error("package.tdm: links name a binary that `bin` does not declare");
+    throw new Error(where + ": links name a binary that `bin` does not declare");
   }
 
   const m: Manifest = {
     dir: dir,
     file: file,
+    toonFile: toonFile,
     name: name,
+    version: strOf(field(root, "version"), ""),
     entry: entry,
     compiler: strOf(field(root, "compiler"), ""),
-    catalog: strOf(field(root, "catalog"), ""),
+    catalog: tstr(tok, "catalog", ""),
     source: source,
     deps: deps,
     depDirs: depDirs,
@@ -329,8 +358,50 @@ export fn load(dirIn: string): Manifest {
     links: links,
     text: text,
     doc: doc,
+    toon: tok,
   };
   return m;
+}
+
+// The canonical loki.toon bytes for a manifest: one fixed field order, empty
+// lists left out, round-tripped through TOON so what loki writes is what TOON
+// parses.
+export fn renderToon(m: Manifest): string {
+  const o: any = {};
+  o.entry = m.entry;
+  if (m.deps.length > 0) { o.deps = m.deps; }
+  if (m.catalog.length > 0) { o.catalog = m.catalog; }
+  if (m.requires.length > 0) {
+    const rs: any[] = [];
+    for (const r of m.requires) { rs.push({ name: r.name, version: r.version }); }
+    o.require = rs;
+  }
+  if (m.targets.length > 0) {
+    const ts: any[] = [];
+    for (const t of m.targets) {
+      ts.push({ name: t.name, kind: t.kind, sources: t.sources, roots: t.roots });
+    }
+    o.targets = ts;
+  }
+  if (m.profiles.length > 0) {
+    const ps: any[] = [];
+    for (let i = 0; i < m.profiles.length; i = i + 1) {
+      ps.push({ name: m.profiles[i], flags: m.flags[i] });
+    }
+    o.profiles = ps;
+  }
+  if (m.scripts.length > 0) {
+    const ss: any[] = [];
+    for (const s of m.scripts) { ss.push({ name: s.name, run: s.run }); }
+    o.scripts = ss;
+  }
+  if (m.bins.length > 0) { o.bin = m.bins; }
+  if (m.links.length > 0) { o.links = m.links; }
+  return TOON.stringify(o) + "\n";
+}
+
+export fn saveToon(m: Manifest): void {
+  fs.writeFile(m.toonFile, renderToon(m));
 }
 
 // A GitHub repository slug: `owner/repo`, each half non-empty and made of the
@@ -363,14 +434,14 @@ export fn flagsFor(m: Manifest, profile: string): string[] {
   for (let i = 0; i < m.profiles.length; i++) {
     if (m.profiles[i] === profile) { return m.flags[i]; }
   }
-  throw new Error("package.tdm: no profile named '" + profile + "' (have: " + m.profiles.join(", ") + ")");
+  throw new Error("loki.toon: no profile named '" + profile + "' (have: " + m.profiles.join(", ") + ")");
 }
 
 export fn findTarget(m: Manifest, name: string): Target {
   for (const t of m.targets) {
     if (t.name === name) { return t; }
   }
-  throw new Error("package.tdm: no target named '" + name + "' in " + m.name);
+  throw new Error("loki.toon: no target named '" + name + "' in " + m.name);
 }
 
 // The target `loki run` picks with no `--target`: the first binary.
@@ -378,20 +449,20 @@ export fn defaultBinary(m: Manifest): Target {
   for (const t of m.targets) {
     if (t.kind === "binary") { return t; }
   }
-  throw new Error("package.tdm: " + m.name + " has no binary target to run");
+  throw new Error("loki.toon: " + m.name + " has no binary target to run");
 }
 
 export fn scriptNamed(m: Manifest, name: string): Script {
   for (const s of m.scripts) {
     if (s.name === name) { return s; }
   }
-  throw new Error("package.tdm: " + m.name + " has no script named '" + name + "'");
+  throw new Error("loki.toon: " + m.name + " has no script named '" + name + "'");
 }
 
 // A version is read as three numbers; anything that is not three numbers
 // counts as zero, so a malformed version cannot silently pass.
-export fn versionTriple(v: string): number[] {
-  const out: number[] = [0, 0, 0];
+export fn versionTriple(v: string): f64[] {
+  const out: f64[] = [0, 0, 0];
   const parts = v.split(".");
   for (let i = 0; i < 3 && i < parts.length; i++) {
     const n = Number(parts[i]);
@@ -402,7 +473,7 @@ export fn versionTriple(v: string): number[] {
 }
 
 // Negative when a < b, zero when equal, positive when a > b.
-export fn compareVersions(a: string, b: string): number {
+export fn compareVersions(a: string, b: string): f64 {
   const x = versionTriple(a);
   const y = versionTriple(b);
   for (let i = 0; i < 3; i++) {

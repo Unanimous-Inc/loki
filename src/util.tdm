@@ -2,7 +2,7 @@
 // processes and the shapes the CLI prints.
 
 export interface Out {
-  code: number;
+  code: f64;
   out: string;
   err: string;
   started: boolean;
@@ -41,6 +41,28 @@ export fn pairsDigest(pairs: Pair[], label: string): string {
     text = text + p.rel + " " + p.digest + "\n";
   }
   return sha(text);
+}
+
+// $LOKI_HOME, defaulting to ~/.loki. The content-addressed store and the
+// Tandem versions live beneath it.
+export fn lokiHome(): string {
+  const env = os.getenv("LOKI_HOME");
+  if (env !== undefined && env.length > 0) { return clean(env); }
+  const home = os.getenv("HOME");
+  if (home !== undefined && home.length > 0) { return join(home, ".loki"); }
+  throw new Error("no loki home: set LOKI_HOME or HOME");
+}
+
+// The one global store every project shares: $LOKI_STORE, else
+// $LOKI_HOME/store, else ~/.loki/store.
+export fn storeRoot(): string {
+  const env = os.getenv("LOKI_STORE");
+  if (env !== undefined && env.length > 0) { return clean(env); }
+  return join(lokiHome(), "store");
+}
+
+export fn storeEntry(sha: string): string {
+  return join(storeRoot(), sha.toLowerCase());
 }
 
 export fn join(a: string, b: string): string {
@@ -153,7 +175,7 @@ export fn contains(s: string, needle: string): boolean {
 }
 
 // Two decimals, the way a build system reports a duration.
-export fn secs(ms: number): string {
+export fn secs(ms: f64): string {
   const cents = Math.round(ms / 10);
   const whole = Math.floor(cents / 100);
   const frac = cents - whole * 100;
@@ -162,7 +184,7 @@ export fn secs(ms: number): string {
   return String(whole) + "." + f;
 }
 
-export fn pad2(n: number): string {
+export fn pad2(n: f64): string {
   let s = String(n);
   if (s.length < 2) { s = "0" + s; }
   return s;
@@ -171,7 +193,7 @@ export fn pad2(n: number): string {
 // A child run to completion with its output captured, for the short probes a
 // command makes about its environment (`tandem --version`). A timeout of 0
 // waits as long as the child needs.
-export fn captureTimeout(cmd: string, args: string[], cwd: string, ms: number): Out {
+export fn captureTimeout(cmd: string, args: string[], cwd: string, ms: f64): Out {
   const r = os.spawnSync(cmd, args, { cwd: cwd, timeout: ms });
   const out: Out = {
     code: r.status === null ? 1 : r.status,
@@ -251,9 +273,9 @@ export fn checkTar(tarPath: string, label: string, cwd: string): void {
 }
 
 // A child that inherits this terminal, for the program the user asked to run.
-// `os.spawnAttached` is declared as returning a number and answers with the
+// `os.spawnAttached` is declared as returning an f64 and answers with the
 // result object, so the status is read off it as a dynamic value.
-export fn attached(cmd: string, args: string[], cwd: string): number {
+export fn attached(cmd: string, args: string[], cwd: string): f64 {
   const r: any = os.spawnAttached(cmd, args, { cwd: cwd });
   const status: any = r.status;
   if (status === null || status === undefined) { return 1; }
@@ -301,38 +323,38 @@ export class Table {
   ks: string[] = [];
   vs: string[] = [];
 
-  set(k: string, v: string): void {
-    for (let i = 0; i < this.ks.length; i++) {
-      if (this.ks[i] === k) { this.vs[i] = v; return; }
+  set(self: Table, k: string, v: string): void  {
+    for (let i = 0; i < self.ks.length; i++) {
+      if (self.ks[i] === k) { self.vs[i] = v; return; }
     }
-    this.ks.push(k);
-    this.vs.push(v);
+    self.ks.push(k);
+    self.vs.push(v);
   }
 
-  get(k: string): string {
-    for (let i = 0; i < this.ks.length; i++) {
-      if (this.ks[i] === k) { return this.vs[i]; }
+  get(self: Table, k: string): string  {
+    for (let i = 0; i < self.ks.length; i++) {
+      if (self.ks[i] === k) { return self.vs[i]; }
     }
     return "";
   }
 
-  has(k: string): boolean {
-    for (let i = 0; i < this.ks.length; i++) {
-      if (this.ks[i] === k) { return true; }
+  has(self: Table, k: string): boolean  {
+    for (let i = 0; i < self.ks.length; i++) {
+      if (self.ks[i] === k) { return true; }
     }
     return false;
   }
 
-  del(k: string): void {
-    for (let i = 0; i < this.ks.length; i++) {
-      if (this.ks[i] !== k) { continue; }
-      this.ks.splice(i, 1);
-      this.vs.splice(i, 1);
+  del(self: Table, k: string): void  {
+    for (let i = 0; i < self.ks.length; i++) {
+      if (self.ks[i] !== k) { continue; }
+      self.ks.splice(i, 1);
+      self.vs.splice(i, 1);
       return;
     }
   }
 
-  size(): number { return this.ks.length; }
+  size(self: Table): f64  { return self.ks.length; }
 
-  keyAt(i: number): string { return this.ks[i]; }
+  keyAt(self: Table, i: f64): string  { return self.ks[i]; }
 }
