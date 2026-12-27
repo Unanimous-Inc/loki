@@ -183,7 +183,10 @@ export fn installed(): string[] {
 export fn binaryFor(version: string): string {
   const dir = u.join(tandemDir(), version);
   const launcher = u.join(dir, "bin/tandem");
-  if (fs.exists(launcher)) { return launcher; }
+  if (fs.exists(launcher)) {
+    if (fs.exists(u.join(dir, "tandem")) && fs.exists(u.join(dir, "runtime"))) { return launcher; }
+    return "";
+  }
   const plain = u.join(dir, "tandem");
   if (fs.exists(plain)) { return plain; }
   return "";
@@ -330,8 +333,11 @@ fn install(versionArg: string): number {
   }
   const dest = u.join(tandemDir(), version);
   if (fs.exists(dest)) {
-    u.line("tandem " + version + " is already installed in " + dest);
-    return 0;
+    if (binaryFor(version).length > 0) {
+      u.line("tandem " + version + " is already installed in " + dest);
+      return 0;
+    }
+    u.eline("     replacing incomplete tandem " + version + " in " + dest);
   }
   const asset = "tandem-" + version + "-" + target() + ".tar.gz";
   const base = site() + "/v" + version;
