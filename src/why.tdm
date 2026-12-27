@@ -1,0 +1,60 @@
+// `loki why`: the chains from the root's requirements to one package, so a
+// person can see which package requires it and which lock entry pulls it in.
+
+import { Lock } from "./lock.tdm";
+import { Manifest } from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+
+export interface Step {
+  from: string;
+  fromVersion: string; // "" for the root package
+  to: string;
+  version: string;     // the requirement as written
+}
+
+export fn step(from: string, fromVersion: string, to: string, version: string): Step {
+  return { from: from, fromVersion: fromVersion, to: to, version: version };
+}
+
+fn walk(from: string, fromVersion: string, to: string, version: string, target: string,
+         l: Lock, path: Step[], out: Step[][]): void {
+  const next = path.slice();
+  next.push(step(from, fromVersion, to, version));
+  if (to === target) {
+    out.push(next);
+    return;
+  }
+  if (!lock.has(l, to)) { return; }
+  const p = lock.find(l, to);
+  for (const r of p.requires) {
+    let seen = false;
+    for (const s of next) {
+      if (s.to === r.name) { seen = true; }
+    }
+    if (seen) { continue; }
+    walk(p.name, p.version, r.name, r.version, target, l, next, out);
+  }
+}
+
+// Every chain from a direct requirement of `root` to `target`, in manifest
+// order. A direct requirement is a one-step chain even when it is not locked.
+export fn chains(root: Manifest, l: Lock, target: string): Step[][] {
+  const out: Step[][] = [];
+  for (const r of root.requires) {
+    walk(root.name, "", r.name, r.version, target, l, [], out);
+  }
+  return out;
+}
+
+// One line per edge: `app requires a 0.1.0`, then `a 0.1.0 requires b 0.1.0`.
+export fn chainLines(steps: Step[]): string[] {
+  const out: string[] = [];
+  for (const s of steps) {
+    if (s.fromVersion.length > 0) {
+      out.push(s.from + " " + s.fromVersion + " requires " + s.to + " " + s.version);
+    } else {
+      out.push(s.from + " requires " + s.to + " " + s.version);
+    }
+  }
+  return out;
+}

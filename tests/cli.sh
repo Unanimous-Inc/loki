@@ -1251,6 +1251,141 @@ else
   bad "doctor with a broken compiler gave status $status" "$out"
 fi
 
+# ---------------------------------------------------------------------- why
+
+out=$("$loki" why app 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app is this project'; then
+  ok "why names the root package as this project"
+else
+  bad "why app gave status $status" "$out"
+fi
+
+out=$("$loki" why geometry 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app deps includes ../geometry$' \
+   && printf '%s' "$out" | grep -q '^geometry is a path dependency at ../geometry'; then
+  ok "why explains a path dependency from deps and the lock"
+else
+  bad "why geometry gave status $status" "$out"
+fi
+
+out=$("$loki" why 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'needs a package name'; then
+  ok "why with no name says what it needs"
+else
+  bad "why with no name gave status $status" "$out"
+fi
+
+out=$("$loki" why nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'nope is not in loki.lock'; then
+  ok "why refuses a name that is not in the lock"
+else
+  bad "why nope gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+out=$("$loki" why liba 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app requires liba 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^liba 0.1.0 is locked from http://' \
+   && printf '%s' "$out" | grep -q '^  sha256 ' && printf '%s' "$out" | grep -q '^  tree   '; then
+  ok "why shows a direct requirement and the lock entry that pulls it in"
+else
+  bad "why liba gave status $status" "$out"
+fi
+
+out=$("$loki" why base 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app requires liba 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^liba 0.1.0 requires base 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^base 0.1.0 is locked from http://'; then
+  ok "why shows the chain to a transitive package"
+else
+  bad "why base gave status $status" "$out"
+fi
+
+cp package.tdm package.tdm.before
+sed -i 's|^require = .*|require = [{ name = "liba", version = "0.1.0" }, { name = "hello", version = "0.2.0" }]|' package.tdm
+out=$("$loki" why hello 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^app requires hello 0.2.0$' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but is not in loki.lock'; then
+  ok "why names a requirement that is not in the lock"
+else
+  bad "why hello with a stale lock gave status $status" "$out"
+fi
+
+mv loki.lock loki.lock.hidden
+out=$("$loki" why liba 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "why names a missing loki.lock"
+else
+  bad "why with no lock gave status $status" "$out"
+fi
+
+"$loki" remove liba >/dev/null 2>&1
+
+mkdir -p "$work/whyapp/src"
+printf 'name = "whyapp"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/whyapp/package.tdm"
+printf 'println("whyapp");\n' > "$work/whyapp/src/main.tdm"
+cat > "$work/whyapp/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "base" {
+  version = "0.1.0"
+  url     = "https://x/base-0.1.0.tar.gz"
+  sha256  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  tree    = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  require = []
+}
+package "orphan" {
+  version = "0.1.0"
+  url     = "https://x/orphan-0.1.0.tar.gz"
+  sha256  = "1111111111111111111111111111111111111111111111111111111111111111"
+  tree    = "2222222222222222222222222222222222222222222222222222222222222222"
+  require = []
+}
+EOF
+out=$(cd "$work/whyapp" && "$loki" why base 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^whyapp requires a 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^whyapp requires b 0.1.0$' \
+   && [ "$(printf '%s\n' "$out" | grep -c 'requires base 0.1.0')" -eq 2 ] \
+   && printf '%s' "$out" | grep -q '^base 0.1.0 is locked from https://x/base-0.1.0.tar.gz$'; then
+  ok "why shows every chain that pulls a package in"
+else
+  bad "why base in whyapp gave status $status" "$out"
+fi
+out=$(cd "$work/whyapp" && "$loki" why orphan 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^orphan 0.1.0 is locked but nothing requires it$'; then
+  ok "why names a locked package nothing requires"
+else
+  bad "why orphan gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
@@ -1328,6 +1463,53 @@ if [ "$status" -eq 0 ]; then
   ok "the swapped binary runs and is current again"
 else
   bad "the updated binary was not current (status $status)" "$out"
+fi
+
+# ----------------------------------------------------- rolling release: upgrade
+
+out=$("$loki" upgrade 4.12.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no version to pin'; then
+  ok "loki upgrade refuses a version: the release is rolling"
+else
+  bad "loki upgrade with a version gave status $status" "$out"
+fi
+
+cp "$loki" "$work/loki-upgrade"
+printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
+( cd "$work/rolling" && printf 'abc  loki-%s.tar.gz\n' "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade refuses a malformed SHA256SUMS digest and leaves the binary alone"
+else
+  bad "malformed SHA256SUMS on upgrade gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && printf '%064d  loki-%s.tar.gz\n' 0 "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade refuses an archive whose sha256 does not match SHA256SUMS and leaves the binary alone"
+else
+  bad "checksum mismatch on upgrade gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade verifies, smoke-tests and swaps in the latest binary"
+else
+  bad "loki upgrade gave status $status" "$out"
+fi
+printf '%s\n' "$build_id" > "$work/rolling/build.txt"
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki is current'; then
+  ok "loki upgrade reports when the binary is already current"
+else
+  bad "loki upgrade on a current binary gave status $status" "$out"
 fi
 
 # -------------------------------------------------- Tandem versions: the manager

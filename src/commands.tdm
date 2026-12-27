@@ -11,6 +11,7 @@ import * as registry from "./registry.tdm";
 import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
 import * as search from "./search.tdm";
+import * as why from "./why.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -315,6 +316,81 @@ export fn list(ctx: Ctx): number {
   lines.sort();
   for (const line of lines) { u.line(line); }
   return 0;
+}
+
+fn depPathFor(root: Manifest, name: string): string {
+  for (let i = 0; i < root.depDirs.length; i++) {
+    try {
+      const dep = mf.load(root.depDirs[i]);
+      if (dep.name === name) { return root.deps[i]; }
+    } catch (e) {
+      // a missing path dependency is reported by the lock check; keep looking
+    }
+  }
+  return "";
+}
+
+// `why` explains the lock as it is: it never resolves or writes anything.
+export fn whyCmd(opts: Options): number {
+  if (opts.words.length === 0) {
+    throw new Error("loki why needs a package name");
+  }
+  const name = opts.words[0];
+  const root = mf.load(opts.dir);
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki why: loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+
+  if (name === root.name) {
+    u.line(name + " is this project (" + root.dir + ")");
+    return 0;
+  }
+
+  const depPath = depPathFor(root, name);
+  for (const p of current.paths) {
+    if (p.name !== name) { continue; }
+    if (depPath.length > 0) {
+      u.line(root.name + " deps includes " + depPath);
+      u.line(name + " is a path dependency at " + p.path + " (" + p.dir + ")");
+      return 0;
+    }
+    u.line(name + " is locked as a path dependency at " + p.path + " but is not in deps");
+    return 1;
+  }
+  if (depPath.length > 0) {
+    u.line(root.name + " deps includes " + depPath);
+    u.eline("loki: " + name + " is a path dependency but is not in loki.lock; run `loki install`");
+    return 1;
+  }
+
+  if (lock.has(current, name)) {
+    const p = lock.find(current, name);
+    const chains = why.chains(root, current, name);
+    if (chains.length === 0) {
+      u.line(p.name + " " + p.version + " is locked but nothing requires it");
+    } else {
+      for (let i = 0; i < chains.length; i++) {
+        if (i > 0) { u.line(""); }
+        for (const line of why.chainLines(chains[i])) { u.line(line); }
+      }
+    }
+    u.line("");
+    u.line(p.name + " " + p.version + " is locked from " + p.url);
+    u.line("  sha256 " + p.sha256);
+    u.line("  tree   " + p.tree);
+    return 0;
+  }
+
+  for (const r of root.requires) {
+    if (r.name === name) {
+      u.line(root.name + " requires " + r.name + " " + r.version);
+      u.eline("loki: " + name + " " + r.version + " is required in package.tdm but is not in loki.lock; run `loki install`");
+      return 1;
+    }
+  }
+
+  throw new Error("loki why: " + name + " is not in loki.lock");
 }
 
 // `verify` is the one command whose whole job is not lying: a path dependency
