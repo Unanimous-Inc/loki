@@ -101,7 +101,7 @@ jobs:
           esac
           printf '%s\n' "$BUILD" > dist/build.txt
           (cd dist && sha256sum loki-linux-x86_64.tar.gz > SHA256SUMS)
-          sha256sum --check --strict dist/SHA256SUMS
+          (cd dist && sha256sum --check --strict SHA256SUMS)
           cat dist/SHA256SUMS
           cat dist/build.txt
 
