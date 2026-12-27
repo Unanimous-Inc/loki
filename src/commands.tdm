@@ -53,7 +53,7 @@ export fn ctxFor(opts: Options): Ctx {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
-    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   if (!lock.exists(opts.dir)) {
@@ -90,7 +90,7 @@ export fn ctxLoose(opts: Options): Ctx {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
-    throw new Error("package.tdm: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
   }
   if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
   const current = lock.exists(opts.dir) ? lock.read(opts.dir) : lock.empty(root.catalog);
@@ -457,7 +457,7 @@ export fn treeCmd(opts: Options): f64 {
 export fn lintCmd(opts: Options): f64 {
   const findings = lint.lintDir(opts.dir);
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
-  u.line(lint.summary(findings, "package.tdm"));
+  u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
   return 0;
 }
@@ -842,10 +842,11 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
   for (const p of previous.packages) {
     let found = false;
     let nextVersion = "";
+    let nextSha = "";
     let nextBins: string[] = [];
     let nextLinks: string[] = [];
     for (const q of fresh.packages) {
-      if (q.name === p.name) { found = true; nextVersion = q.version; nextBins = q.bins; nextLinks = q.links; }
+      if (q.name === p.name) { found = true; nextVersion = q.version; nextSha = q.sha256; nextBins = q.bins; nextLinks = q.links; }
     }
     if (!found) {
       removeInstalled(ctx, p.name, p.bins, p.links);
@@ -853,7 +854,7 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
     }
     if (nextVersion === p.version && sameStrings(p.bins, nextBins) && sameStrings(p.links, nextLinks)) { continue; }
     uninstallOne(root.binRoot, p.name, p.bins, p.links);
-    const dir = st.entryDir(p.sha256);
+    const dir = st.entryDir(nextSha);
     if (nextBins.length > 0) { installOne(root.binRoot, p.name, dir, nextBins, nextLinks); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }

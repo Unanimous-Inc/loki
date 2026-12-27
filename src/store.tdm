@@ -281,6 +281,9 @@ fn checkListing(tarPath: string, name: string, rootDir: string): void {
 // bytes still do not match, nothing is used and the entry is refused.
 export fn fetch(name: string, version: string, url: string, sha256: string, expectedTree: string): string {
   const want = sha256.toLowerCase();
+  if (!u.isSha256(want)) {
+    throw new Error("loki.lock: " + name + " has no sha256 digest (got '" + sha256 + "')");
+  }
   const base = root();
   const dir = entryPath(base, want);
   if (fs.exists(dir)) {

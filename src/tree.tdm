@@ -7,7 +7,7 @@ import { Manifest } from "./manifest.tdm";
 import * as lock from "./lock.tdm";
 import * as mf from "./manifest.tdm";
 
-fn pad(depth: number): string {
+fn pad(depth: f64): string {
   let out = "";
   let i = 0;
   while (i < depth) {
@@ -24,7 +24,7 @@ fn contains(items: string[], name: string): boolean {
   return false;
 }
 
-fn walk(name: string, fallbackVersion: string, kind: string, depth: number,
+fn walk(name: string, fallbackVersion: string, kind: string, depth: f64,
          l: Lock, seen: string[], path: string[], out: string[]): void {
   if (!lock.has(l, name)) {
     out.push(pad(depth) + name + " " + fallbackVersion + "  " + kind + " (not locked)");

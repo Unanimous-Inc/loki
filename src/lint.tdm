@@ -1,6 +1,7 @@
-// `loki lint`: check package.tdm for errors and publish hazards without
-// resolving, building or writing anything. Every finding carries the line it
-// came from, and the command reports all of them before exiting.
+// `loki lint`: check package.tdm and loki.toon for errors and publish hazards
+// without resolving, building or writing anything. Every finding carries the
+// file and line it came from, and the command reports all of them before
+// exiting.
 
 import { V, Doc, field, strOf } from "./data.tdm";
 import * as data from "./data.tdm";
@@ -8,16 +9,21 @@ import * as mf from "./manifest.tdm";
 import * as u from "./util.tdm";
 
 export interface Finding {
+  file: string;     // "package.tdm" or "loki.toon"
   severity: string; // "error" | "warning"
-  line: number;     // 0 when the finding is about the file as a whole
+  line: f64;        // 0 when the finding is about the file as a whole
   message: string;
 }
 
-export fn finding(severity: string, line: number, message: string): Finding {
-  return { severity: severity, line: line, message: message };
+export fn finding(severity: string, line: f64, message: string): Finding {
+  return { file: "package.tdm", severity: severity, line: line, message: message };
 }
 
-export fn errors(items: Finding[]): number {
+export fn findingIn(file: string, severity: string, line: f64, message: string): Finding {
+  return { file: file, severity: severity, line: line, message: message };
+}
+
+export fn errors(items: Finding[]): f64 {
   let n = 0;
   for (const f of items) {
     if (f.severity === "error") { n = n + 1; }
@@ -25,7 +31,7 @@ export fn errors(items: Finding[]): number {
   return n;
 }
 
-export fn warnings(items: Finding[]): number {
+export fn warnings(items: Finding[]): f64 {
   let n = 0;
   for (const f of items) {
     if (f.severity === "warning") { n = n + 1; }
@@ -33,9 +39,10 @@ export fn warnings(items: Finding[]): number {
   return n;
 }
 
-export fn lines(items: Finding[], file: string): string[] {
+export fn lines(items: Finding[], fallback: string): string[] {
   const out: string[] = [];
   for (const f of items) {
+    const file = f.file.length > 0 ? f.file : fallback;
     if (f.line > 0) {
       out.push(file + ":" + String(f.line) + ": " + f.severity + ": " + f.message);
     } else {
@@ -48,7 +55,7 @@ export fn lines(items: Finding[], file: string): string[] {
 export fn summary(items: Finding[], file: string): string {
   const e = errors(items);
   const w = warnings(items);
-  if (e === 0 && w === 0) { return "lint: " + file + " is clean"; }
+  if (e === 0 && w === 0) { return "lint: " + file + " clean"; }
   return "lint: " + String(e) + " error(s), " + String(w) + " warning(s) in " + file;
 }
 
@@ -60,9 +67,9 @@ fn reason(e: any): string {
   return first;
 }
 
-fn lineAt(text: string, offset: number): number {
-  let line = 1;
-  let i = 0;
+fn lineAt(text: string, offset: f64): f64 {
+  let line: f64 = 1;
+  let i: f64 = 0;
   while (i < offset && i < text.length) {
     if (text[i] === "\n") { line = line + 1; }
     i = i + 1;
@@ -70,11 +77,9 @@ fn lineAt(text: string, offset: number): number {
   return line;
 }
 
-fn knownKey(k: string): boolean {
-  if (k === "name" || k === "entry" || k === "deps" || k === "require") { return true; }
-  if (k === "compiler" || k === "catalog" || k === "source") { return true; }
-  if (k === "targets" || k === "scripts" || k === "profiles") { return true; }
-  if (k === "bin" || k === "links") { return true; }
+fn knownMeta(k: string): boolean {
+  if (k === "name" || k === "version" || k === "source") { return true; }
+  if (k === "compiler" || k === "loki") { return true; }
   return false;
 }
 
@@ -99,257 +104,60 @@ fn seenName(seen: string[], name: string): boolean {
   return false;
 }
 
-fn lintDeps(dir: string, root: V, text: string, out: Finding[]): void {
-  const node = field(root, "deps");
-  if (node.kind === "none") { return; }
-  if (node.kind !== "arr") {
-    out.push(finding("error", lineAt(text, node.start), "deps must be an array of strings"));
-    return;
-  }
-  const seen: string[] = [];
-  for (const item of node.items) {
-    if (item.kind !== "str") {
-      out.push(finding("error", lineAt(text, item.start), "deps entries must be strings"));
-      continue;
-    }
-    const dep = item.str;
-    const line = lineAt(text, item.start);
-    if (dep.length === 0) {
-      out.push(finding("error", line, "a deps entry is empty"));
-      continue;
-    }
-    if (seenName(seen, dep)) {
-      out.push(finding("error", line, "two deps entries name '" + dep + "'"));
-    } else {
-      seen.push(dep);
-    }
-    try {
-      const resolved = mf.resolveDep(dep, dir);
-      if (!fs.exists(u.join(resolved, "package.tdm"))) {
-        out.push(finding("error", line, "dependency '" + dep + "' resolves to " + resolved + ", which has no package.tdm"));
-      }
-    } catch (e) {
-      out.push(finding("error", line, "dependency '" + dep + "' is not installed; run `loki add " + dep + "`"));
-    }
-  }
+fn tget(obj: any, key: string): any {
+  const v: any = obj[key];
+  if (v === undefined) { return null; }
+  return v;
 }
 
-fn lintRequires(root: V, text: string, out: Finding[]): void {
-  const node = field(root, "require");
-  if (node.kind === "none") { return; }
-  if (node.kind !== "arr") {
-    out.push(finding("error", lineAt(text, node.start), "require must be an array of { name = \"...\", version = \"...\" }"));
-    return;
-  }
-  const seen: string[] = [];
-  for (const item of node.items) {
-    if (item.kind !== "obj") {
-      out.push(finding("error", lineAt(text, item.start), "a require entry must be { name = \"...\", version = \"...\" }"));
-      continue;
-    }
-    const rn = strOf(field(item, "name"), "");
-    const rv = strOf(field(item, "version"), "");
-    const line = lineAt(text, item.start);
-    if (rn.length === 0) {
-      out.push(finding("error", line, "a require entry needs a name"));
-    } else if (seenName(seen, rn)) {
-      out.push(finding("error", line, "two requirements are named '" + rn + "'"));
-    } else {
-      seen.push(rn);
-    }
-    const label = rn.length > 0 ? rn : "a requirement";
-    if (rv.length === 0) {
-      out.push(finding("error", line, label + " needs a version (an exact version like \"1.2.0\", or \"rolling\")"));
-    } else if (!mf.isRolling(rv) && !mf.isVersion(rv)) {
-      out.push(finding("error", line, label + " has version '" + rv + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\""));
-    }
-  }
+fn tstr(obj: any, key: string): string {
+  const v: any = tget(obj, key);
+  if (v === null) { return ""; }
+  return String(v);
 }
 
-fn lintTargets(dir: string, root: V, text: string, out: Finding[]): void {
-  const node = field(root, "targets");
-  if (node.kind === "none") { return; }
-  if (node.kind !== "arr") {
-    out.push(finding("error", lineAt(text, node.start), "targets must be an array of { name, kind, sources, roots }"));
-    return;
+fn tlist(obj: any, key: string, where: string, out: Finding[]): string[] {
+  const result: string[] = [];
+  const v: any = tget(obj, key);
+  if (v === null) { return result; }
+  if (!Array.isArray(v)) {
+    out.push(findingIn(where, "error", 0, key + " must be an array of strings"));
+    return result;
   }
-  const seen: string[] = [];
-  for (const item of node.items) {
-    if (item.kind !== "obj") {
-      out.push(finding("error", lineAt(text, item.start), "a target must be { name, kind, sources, roots }"));
+  for (const item of v) {
+    if (kind item !== "string") {
+      out.push(findingIn(where, "error", 0, key + " entries must be strings"));
       continue;
     }
-    const tn = strOf(field(item, "name"), "");
-    const label = tn.length > 0 ? tn : "?";
-    const line = lineAt(text, item.start);
-    if (tn.length === 0) {
-      out.push(finding("error", line, "a target needs a name"));
-    } else if (seenName(seen, tn)) {
-      out.push(finding("error", line, "two targets are named '" + tn + "'"));
-    } else {
-      seen.push(tn);
-    }
-    const kind = strOf(field(item, "kind"), "binary");
-    if (kind !== "library" && kind !== "binary" && kind !== "test" && kind !== "benchmark") {
-      out.push(finding("error", line, "target '" + label + "' has kind '" + kind + "', which is not one of: " + mf.kinds()));
-    }
-    let sourceCount = 0;
-    const sourcesNode = field(item, "sources");
-    if (sourcesNode.kind !== "none") {
-      if (sourcesNode.kind !== "arr") {
-        out.push(finding("error", line, "target '" + label + "' sources must be an array of strings"));
-      } else {
-        for (const s of sourcesNode.items) {
-          if (s.kind !== "str") {
-            out.push(finding("error", lineAt(text, s.start), "target '" + label + "' sources must be strings"));
-            continue;
-          }
-          sourceCount = sourceCount + 1;
-          if (!fs.exists(u.join(dir, s.str))) {
-            out.push(finding("error", lineAt(text, s.start), "target '" + label + "' source '" + s.str + "' is not a file in " + dir));
-          }
-        }
-      }
-    }
-    let rootCount = 0;
-    const rootsNode = field(item, "roots");
-    if (rootsNode.kind !== "none") {
-      if (rootsNode.kind !== "arr") {
-        out.push(finding("error", line, "target '" + label + "' roots must be an array of strings"));
-      } else {
-        for (const r of rootsNode.items) {
-          if (r.kind !== "str") {
-            out.push(finding("error", lineAt(text, r.start), "target '" + label + "' roots must be strings"));
-            continue;
-          }
-          rootCount = rootCount + 1;
-          if (!fs.exists(u.join(dir, r.str))) {
-            out.push(finding("error", lineAt(text, r.start), "target '" + label + "' root '" + r.str + "' is not a directory in " + dir));
-          }
-        }
-      }
-    }
-    if (sourceCount === 0 && rootCount === 0) {
-      out.push(finding("error", line, "target '" + label + "' names no sources and no roots"));
-    } else if (kind !== "library" && sourceCount === 0) {
-      out.push(finding("error", line, "target '" + label + "' is a " + kind + " and needs at least one source"));
-    }
+    result.push(String(item));
   }
+  return result;
 }
 
-fn lintScripts(root: V, text: string, out: Finding[]): void {
-  const node = field(root, "scripts");
-  if (node.kind === "none") { return; }
-  if (node.kind !== "arr") {
-    out.push(finding("error", lineAt(text, node.start), "scripts must be an array of { name, run }"));
-    return;
+fn tobjs(obj: any, key: string, where: string, out: Finding[]): any[] {
+  const result: any[] = [];
+  const v: any = tget(obj, key);
+  if (v === null) { return result; }
+  if (!Array.isArray(v)) {
+    out.push(findingIn(where, "error", 0, key + " must be an array of objects"));
+    return result;
   }
-  const seen: string[] = [];
-  for (const item of node.items) {
-    if (item.kind !== "obj") {
-      out.push(finding("error", lineAt(text, item.start), "a script must be { name, run }"));
+  for (const item of v) {
+    if (item === null || Array.isArray(item) || kind item !== "object") {
+      out.push(findingIn(where, "error", 0, "a " + key + " entry must be an object"));
       continue;
     }
-    const sn = strOf(field(item, "name"), "");
-    const run = strOf(field(item, "run"), "");
-    const line = lineAt(text, item.start);
-    if (sn.length === 0 || run.length === 0) {
-      out.push(finding("error", line, "a script needs a name and a run command"));
-    }
-    if (sn.length > 0) {
-      if (seenName(seen, sn)) {
-        out.push(finding("error", line, "two scripts are named '" + sn + "'"));
-      } else {
-        seen.push(sn);
-      }
-    }
+    result.push(item);
   }
+  return result;
 }
 
-fn lintProfiles(root: V, text: string, out: Finding[]): void {
-  const node = field(root, "profiles");
-  if (node.kind === "none") { return; }
-  if (node.kind !== "arr") {
-    out.push(finding("error", lineAt(text, node.start), "profiles must be an array of { name, flags }"));
-    return;
-  }
-  const seen: string[] = [];
-  for (const item of node.items) {
-    if (item.kind !== "obj") {
-      out.push(finding("error", lineAt(text, item.start), "a profile must be { name, flags }"));
-      continue;
-    }
-    const pn = strOf(field(item, "name"), "");
-    const label = pn.length > 0 ? pn : "?";
-    const line = lineAt(text, item.start);
-    if (pn.length === 0) {
-      out.push(finding("error", line, "a profile needs a name"));
-    } else if (seenName(seen, pn)) {
-      out.push(finding("error", line, "two profiles are named '" + pn + "'"));
-    } else {
-      seen.push(pn);
-    }
-    const flagsNode = field(item, "flags");
-    if (flagsNode.kind !== "none") {
-      if (flagsNode.kind !== "arr") {
-        out.push(finding("error", line, "profile '" + label + "' flags must be an array of strings"));
-      } else {
-        for (const f of flagsNode.items) {
-          if (f.kind !== "str") {
-            out.push(finding("error", lineAt(text, f.start), "profile '" + label + "' flags must be strings"));
-          }
-        }
-      }
-    }
-  }
-}
-
-fn lintBins(root: V, text: string, out: Finding[]): void {
-  let binCount = 0;
-  const binNode = field(root, "bin");
-  if (binNode.kind !== "none") {
-    if (binNode.kind !== "arr") {
-      out.push(finding("error", lineAt(text, binNode.start), "bin must be an array of strings"));
-    } else {
-      for (const item of binNode.items) {
-        if (item.kind !== "str" || item.str.length === 0) {
-          out.push(finding("error", lineAt(text, item.start), "bin entries must be non-empty strings"));
-        } else {
-          binCount = binCount + 1;
-        }
-      }
-    }
-  }
-  const linksNode = field(root, "links");
-  if (linksNode.kind === "none") { return; }
-  if (linksNode.kind !== "arr") {
-    out.push(finding("error", lineAt(text, linksNode.start), "links must be an array of strings"));
-    return;
-  }
-  let linkCount = 0;
-  for (const item of linksNode.items) {
-    if (item.kind !== "str" || item.str.length === 0) {
-      out.push(finding("error", lineAt(text, item.start), "links entries must be non-empty strings"));
-      continue;
-    }
-    linkCount = linkCount + 1;
-    if (item.str.indexOf("/") >= 0) {
-      out.push(finding("error", lineAt(text, item.start), "link name '" + item.str + "' must be a bare name"));
-    }
-  }
-  if (linkCount > 0 && binCount === 0) {
-    out.push(finding("error", lineAt(text, linksNode.start), "links name a binary that `bin` does not declare"));
-  }
-}
-
-fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
-  const out: Finding[] = [];
+fn lintMeta(dir: string, doc: Doc, text: string, out: Finding[]): string {
   const root = doc.root;
-
   for (const entry of doc.entries) {
-    if (!knownKey(entry.key)) {
+    if (!knownMeta(entry.key)) {
       out.push(finding("error", lineAt(text, entry.value.start), "unknown key '" + entry.key
-        + "' (name, entry, deps, require, compiler, catalog, source, targets, scripts, profiles, bin, links)"));
+        + "' (package metadata: name, version, source, compiler, loki; install information lives in loki.toon)"));
     }
   }
 
@@ -361,16 +169,11 @@ fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
     out.push(finding("warning", lineAt(text, nameNode.start), "name '" + name + "' cannot be a catalog name; loki publish will refuse"));
   }
 
-  const entryNode = field(root, "entry");
-  if (entryNode.kind === "none") {
-    out.push(finding("error", 1, (name.length > 0 ? name : "a package") + " declares no entry — a bare import of \""
-      + (name.length > 0 ? name : "this package") + "\" has nothing to resolve to; add `entry = \"src/lib.tdm\"`"));
-  } else {
-    const entry = strOf(entryNode, "");
-    if (entry.length === 0) {
-      out.push(finding("error", lineAt(text, entryNode.start), "entry is empty; name the module a bare import resolves to"));
-    } else if (!fs.exists(u.join(dir, entry))) {
-      out.push(finding("error", lineAt(text, entryNode.start), "entry " + entry + " is not a file in " + dir));
+  const versionNode = field(root, "version");
+  if (versionNode.kind !== "none") {
+    const version = strOf(versionNode, "");
+    if (version.length > 0 && !mf.isVersion(version)) {
+      out.push(finding("error", lineAt(text, versionNode.start), "version must be X.Y.Z, got '" + version + "'"));
     }
   }
 
@@ -394,29 +197,211 @@ fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
     }
   }
 
-  const catalogNode = field(root, "catalog");
-  if (catalogNode.kind !== "none") {
-    const catalog = strOf(catalogNode, "");
-    if (catalog.length > 0 && !isUrl(catalog)) {
-      out.push(finding("error", lineAt(text, catalogNode.start), "catalog must be an http(s) URL, got '" + catalog + "'"));
+  let toonRel = strOf(field(root, "loki"), "");
+  if (toonRel.length === 0) { toonRel = "loki.toon"; }
+  const lokiNode = field(root, "loki");
+  if (lokiNode.kind !== "none") {
+    if (toonRel.length === 0) {
+      out.push(finding("error", lineAt(text, lokiNode.start), "loki must name a loki manifest file"));
+    } else if (!fs.exists(u.join(dir, toonRel))) {
+      out.push(finding("error", lineAt(text, lokiNode.start), "loki manifest '" + toonRel + "' is not a file in " + dir));
     }
   }
+  return toonRel;
+}
 
-  lintDeps(dir, root, text, out);
-  lintRequires(root, text, out);
-  lintTargets(dir, root, text, out);
-  lintScripts(root, text, out);
-  lintProfiles(root, text, out);
-  lintBins(root, text, out);
-
-  if (out.length === 0) {
+fn lintDeps(dir: string, tok: any, where: string, out: Finding[]): void {
+  const deps = tlist(tok, "deps", where, out);
+  const seen: string[] = [];
+  for (const dep of deps) {
+    if (dep.length === 0) {
+      out.push(findingIn(where, "error", 0, "a deps entry is empty"));
+      continue;
+    }
+    if (seenName(seen, dep)) {
+      out.push(findingIn(where, "error", 0, "two deps entries name '" + dep + "'"));
+    } else {
+      seen.push(dep);
+    }
     try {
-      mf.load(dir);
+      const resolved = mf.resolveDep(dep, dir);
+      if (!fs.exists(u.join(resolved, "package.tdm"))) {
+        out.push(findingIn(where, "error", 0, "dependency '" + dep + "' resolves to " + resolved + ", which has no package.tdm"));
+      }
     } catch (e) {
-      out.push(finding("error", 0, reason(e)));
+      out.push(findingIn(where, "error", 0, "dependency '" + dep + "' is not installed; run `loki add " + dep + "`"));
     }
   }
-  return out;
+}
+
+fn lintRequires(tok: any, where: string, out: Finding[]): void {
+  const items = tobjs(tok, "require", where, out);
+  const seen: string[] = [];
+  for (const item of items) {
+    const rn = tstr(item, "name");
+    const rv = tstr(item, "version");
+    if (rn.length === 0) {
+      out.push(findingIn(where, "error", 0, "a require entry needs a name"));
+    } else if (seenName(seen, rn)) {
+      out.push(findingIn(where, "error", 0, "two requirements are named '" + rn + "'"));
+    } else {
+      seen.push(rn);
+    }
+    const label = rn.length > 0 ? rn : "a requirement";
+    if (rv.length === 0) {
+      out.push(findingIn(where, "error", 0, label + " needs a version (an exact version like \"1.2.0\", or \"rolling\")"));
+    } else if (!mf.isRolling(rv) && !mf.isVersion(rv)) {
+      out.push(findingIn(where, "error", 0, label + " has version '" + rv + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\""));
+    }
+  }
+}
+
+fn lintTargets(dir: string, tok: any, where: string, out: Finding[]): void {
+  const items = tobjs(tok, "targets", where, out);
+  const seen: string[] = [];
+  for (const item of items) {
+    const tn = tstr(item, "name");
+    const label = tn.length > 0 ? tn : "?";
+    if (tn.length === 0) {
+      out.push(findingIn(where, "error", 0, "a target needs a name"));
+    } else if (seenName(seen, tn)) {
+      out.push(findingIn(where, "error", 0, "two targets are named '" + tn + "'"));
+    } else {
+      seen.push(tn);
+    }
+    const kind = tstr(item, "kind");
+    const effectiveKind = kind.length > 0 ? kind : "binary";
+    if (effectiveKind !== "library" && effectiveKind !== "binary" && effectiveKind !== "test" && effectiveKind !== "benchmark") {
+      out.push(findingIn(where, "error", 0, "target '" + label + "' has kind '" + effectiveKind + "', which is not one of: " + mf.kinds()));
+    }
+    let sourceCount = 0;
+    const sources = tlist(item, "sources", where, out);
+    for (const s of sources) {
+      sourceCount = sourceCount + 1;
+      if (!fs.exists(u.join(dir, s))) {
+        out.push(findingIn(where, "error", 0, "target '" + label + "' source '" + s + "' is not a file in " + dir));
+      }
+    }
+    let rootCount = 0;
+    const roots = tlist(item, "roots", where, out);
+    for (const r of roots) {
+      rootCount = rootCount + 1;
+      if (!fs.exists(u.join(dir, r))) {
+        out.push(findingIn(where, "error", 0, "target '" + label + "' root '" + r + "' is not a directory in " + dir));
+      }
+    }
+    if (sourceCount === 0 && rootCount === 0) {
+      out.push(findingIn(where, "error", 0, "target '" + label + "' names no sources and no roots"));
+    } else if (effectiveKind !== "library" && sourceCount === 0) {
+      out.push(findingIn(where, "error", 0, "target '" + label + "' is a " + effectiveKind + " and needs at least one source"));
+    }
+  }
+}
+
+fn lintScripts(tok: any, where: string, out: Finding[]): void {
+  const items = tobjs(tok, "scripts", where, out);
+  const seen: string[] = [];
+  for (const item of items) {
+    const sn = tstr(item, "name");
+    const run = tstr(item, "run");
+    if (sn.length === 0 || run.length === 0) {
+      out.push(findingIn(where, "error", 0, "a script needs a name and a run command"));
+    }
+    if (sn.length > 0) {
+      if (seenName(seen, sn)) {
+        out.push(findingIn(where, "error", 0, "two scripts are named '" + sn + "'"));
+      } else {
+        seen.push(sn);
+      }
+    }
+  }
+}
+
+fn lintProfiles(tok: any, where: string, out: Finding[]): void {
+  const items = tobjs(tok, "profiles", where, out);
+  const seen: string[] = [];
+  for (const item of items) {
+    const pn = tstr(item, "name");
+    const label = pn.length > 0 ? pn : "?";
+    if (pn.length === 0) {
+      out.push(findingIn(where, "error", 0, "a profile needs a name"));
+    } else if (seenName(seen, pn)) {
+      out.push(findingIn(where, "error", 0, "two profiles are named '" + pn + "'"));
+    } else {
+      seen.push(pn);
+    }
+    const flags: any = tget(item, "flags");
+    if (flags !== null) {
+      if (!Array.isArray(flags)) {
+        out.push(findingIn(where, "error", 0, "profile '" + label + "' flags must be an array of strings"));
+      } else {
+        for (const f of flags) {
+          if (kind f !== "string") {
+            out.push(findingIn(where, "error", 0, "profile '" + label + "' flags must be strings"));
+          }
+        }
+      }
+    }
+  }
+}
+
+fn lintBins(tok: any, where: string, out: Finding[]): void {
+  let binCount = 0;
+  const bins = tlist(tok, "bin", where, out);
+  for (const b of bins) {
+    if (b.length === 0) {
+      out.push(findingIn(where, "error", 0, "bin entries must be non-empty strings"));
+    } else {
+      binCount = binCount + 1;
+    }
+  }
+  const links = tlist(tok, "links", where, out);
+  let linkCount = 0;
+  for (const l of links) {
+    if (l.length === 0) {
+      out.push(findingIn(where, "error", 0, "links entries must be non-empty strings"));
+      continue;
+    }
+    linkCount = linkCount + 1;
+    if (l.indexOf("/") >= 0) {
+      out.push(findingIn(where, "error", 0, "link name '" + l + "' must be a bare name"));
+    }
+  }
+  if (linkCount > 0 && binCount === 0) {
+    out.push(findingIn(where, "error", 0, "links name a binary that `bin` does not declare"));
+  }
+}
+
+fn lintToon(dir: string, toonRel: string, out: Finding[]): void {
+  const file = u.join(dir, toonRel);
+  if (!fs.exists(file)) {
+    out.push(findingIn("loki.toon", "error", 0, "loki manifest " + toonRel + " is missing; a package carries loki.toon beside package.tdm with its entry, targets and install information"));
+    return;
+  }
+  let tok: any = null;
+  try {
+    tok = TOON.parse(fs.readFile(file));
+  } catch (e) {
+    out.push(findingIn("loki.toon", "error", 0, reason(e)));
+    return;
+  }
+  const where = "loki.toon";
+  const entry = tstr(tok, "entry");
+  if (entry.length === 0) {
+    out.push(findingIn(where, "error", 0, "declares no entry — a bare import has nothing to resolve to; add `entry: src/lib.tdm`"));
+  } else if (!fs.exists(u.join(dir, entry))) {
+    out.push(findingIn(where, "error", 0, "entry " + entry + " is not a file in " + dir));
+  }
+  const catalog = tstr(tok, "catalog");
+  if (catalog.length > 0 && !isUrl(catalog)) {
+    out.push(findingIn(where, "error", 0, "catalog must be an http(s) URL, got '" + catalog + "'"));
+  }
+  lintDeps(dir, tok, where, out);
+  lintRequires(tok, where, out);
+  lintTargets(dir, tok, where, out);
+  lintScripts(tok, where, out);
+  lintProfiles(tok, where, out);
+  lintBins(tok, where, out);
 }
 
 export fn lintDir(dir: string): Finding[] {
@@ -434,5 +419,14 @@ export fn lintDir(dir: string): Finding[] {
     out.push(finding("error", 0, reason(e)));
     return out;
   }
-  return lintDoc(dir, doc, text);
+  const toonRel = lintMeta(dir, doc, text, out);
+  lintToon(dir, toonRel, out);
+  if (out.length === 0) {
+    try {
+      mf.load(dir);
+    } catch (e) {
+      out.push(finding("error", 0, reason(e)));
+    }
+  }
+  return out;
 }

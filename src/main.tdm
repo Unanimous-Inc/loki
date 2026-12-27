@@ -26,7 +26,7 @@ fn usage(): void {
   u.line("  bench            build and run every benchmark target");
   u.line("  check            typecheck every source without linking");
   u.line("  clean            remove this package's build directory");
-  u.line("  script [name]    run a named script from package.tdm (no name lists them)");
+  u.line("  script [name]    run a named script from loki.toon (no name lists them)");
   u.line("");
   u.line("Dependencies");
   u.line("  install          resolve requirements from the catalog and write loki.lock");
@@ -45,7 +45,7 @@ fn usage(): void {
   u.line("");
   u.line("Diagnostics");
   u.line("  doctor           check the compiler, store, links, catalog and lock consistency");
-  u.line("  lint             check package.tdm for errors and publish hazards");
+  u.line("  lint             check package.tdm and loki.toon for errors and publish hazards");
   u.line("");
   u.line("Tandem versions");
   u.line("  tandem install <version|latest>  download and install a Tandem release into ~/.loki/tandem");
@@ -63,7 +63,7 @@ fn usage(): void {
   u.line("  publish <version>  build the tarball, hash it, and open a catalog pull request");
   u.line("");
   u.line("Options");
-  u.line("  --profile <name>  dev (default) or release, or any profile package.tdm names");
+  u.line("  --profile <name>  dev (default) or release, or any profile loki.toon names");
   u.line("  --target <name>   build one target");
   u.line("  -j, --jobs <n>    units to build at once (default: one per core)");
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");

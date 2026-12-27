@@ -200,7 +200,6 @@ fn visit(m: Manifest, locked: Lock, order: Pkg[], seen: string[], visiting: stri
       visit(dep, locked, order, seen, visiting, top);
     }
   }
-  }
   visiting.pop();
   seen.push(m.name);
   let files = librarySources(m);
