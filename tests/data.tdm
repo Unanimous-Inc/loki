@@ -9,6 +9,7 @@ import * as catalog from "../src/catalog.tdm";
 import * as search from "../src/search.tdm";
 import * as store from "../src/store.tdm";
 import * as why from "../src/why.tdm";
+import * as lint from "../src/lint.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -374,4 +375,15 @@ whyCycle.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", 
 const whyLoop = why.chains(manifestFor([mf.req("a", "0.1.0")], "", []), whyCycle, "c");
 assert(whyLoop.length === 0, "a cycle does not loop forever");
 
-println("data: " + String(125) + " assertions ok");
+// --- lint -----------------------------------------------------------------
+
+const lintFindings = [lint.finding("error", 3, "unknown key 'x'"), lint.finding("warning", 7, "no source")];
+assert(lint.errors(lintFindings) === 1);
+assert(lint.warnings(lintFindings) === 1);
+const lintLines = lint.lines(lintFindings, "package.tdm");
+assert(lintLines.length === 2 && lintLines[0] === "package.tdm:3: error: unknown key 'x'" && lintLines[1] === "package.tdm:7: warning: no source", lintLines[0]);
+assert(lint.summary(lintFindings, "package.tdm") === "lint: 1 error(s), 1 warning(s) in package.tdm");
+assert(lint.summary([], "package.tdm") === "lint: package.tdm is clean");
+assert(lint.lines([lint.finding("error", 0, "no package.tdm in /x")], "package.tdm")[0] === "package.tdm: error: no package.tdm in /x");
+
+println("data: " + String(131) + " assertions ok");
