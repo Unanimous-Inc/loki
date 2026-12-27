@@ -819,6 +819,17 @@ cp package.tdm.before package.tdm
 "$loki" install >/dev/null 2>&1
 rm -f package.tdm.before
 
+mkdir -p "$work/nolock/src"
+printf 'name = "nolock"\nentry = "src/main.tdm"\ndeps = []\nrequire = []\n' > "$work/nolock/package.tdm"
+printf 'println("nolock");\n' > "$work/nolock/src/main.tdm"
+out=$(cd "$work/nolock" && "$loki" install --locked 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "install --locked with no lock names the missing file"
+else
+  bad "install --locked with no lock gave status $status" "$out"
+fi
+
 mkdir -p "$work/lockver/src"
 printf 'name = "lockver"\nentry = "src/main.tdm"\ndeps = []\nrequire = []\n' > "$work/lockver/package.tdm"
 printf 'println("lockver");\n' > "$work/lockver/src/main.tdm"

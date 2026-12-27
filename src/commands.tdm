@@ -730,6 +730,9 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
 export fn install(ctx: Ctx): number {
   const previous = ctx.locked;
   if (ctx.opts.locked) {
+    if (!lock.exists(ctx.opts.dir)) {
+      throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
+    }
     const problem = lock.check(ctx.root, previous, registry.catalogUrl(ctx.root));
     if (problem.length > 0) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
