@@ -717,6 +717,26 @@ else
   bad "clean --profile release gave status $status" "$out"
 fi
 
+(cd "$work/ws/cleanapp" && "$loki" clean >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -d "$work/ws/cleanapp/build/dev" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ]; then
+  ok "build after clean recreates the module shims it needs"
+else
+  bad "build after clean gave status $status" "$out; $(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/ws/cleanapp/.loki/bin/tool" ] \
+   && [ -L "$work/ws/cleanapp/.loki/bin/tool-alt" ] \
+   && (cd "$work/ws/cleanapp" && "$loki" verify >/dev/null 2>&1); then
+  ok "install after clean restores the links and verify passes"
+else
+  bad "install after clean gave status $status" "$out; $(ls -la "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
