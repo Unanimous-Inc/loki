@@ -517,6 +517,8 @@ export fn initCmd(opts: Options): f64 {
   fs.writeFile(pkgFile, p.packageTdm);
   fs.writeFile(toonFile, p.lokiToon);
   fs.writeFile(srcFile, p.sourceText);
+  const ignore = u.join(target, ".gitignore");
+  if (!fs.exists(ignore)) { fs.writeFile(ignore, p.gitignore); }
   u.eline("     created " + name + " in " + target);
   return 0;
 }

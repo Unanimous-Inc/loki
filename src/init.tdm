@@ -11,6 +11,7 @@ export interface Plan {
   lokiToon: string;
   sourceFile: string;  // relative to dir
   sourceText: string;
+  gitignore: string;
 }
 
 export fn plan(dir: string, name: string, kind: string): Plan {
@@ -37,6 +38,7 @@ export fn plan(dir: string, name: string, kind: string): Plan {
     dir: dir, name: name, kind: kind,
     packageTdm: packageTdm, lokiToon: lokiToon,
     sourceFile: sourceFile, sourceText: sourceText,
+    gitignore: "build/\n.loki/\n",
   };
   return p;
 }
