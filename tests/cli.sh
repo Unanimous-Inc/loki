@@ -1211,6 +1211,237 @@ else
   bad "LOKI_STORE override" "$out"
 fi
 
+# ------------------------------------------------------------------- offline
+
+mkdir -p "$work/offlineapp/src"
+printf 'name = "offlineapp"\nsource = "octocat/offlineapp"\nloki = "loki.toon"\n' > "$work/offlineapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  liba,0.1.0\n' "$port" > "$work/offlineapp/loki.toon"
+printf 'println("offlineapp");\n' > "$work/offlineapp/src/main.tdm"
+out=$(cd "$work/offlineapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/offlineapp/.loki/lib/liba/package.tdm" ] && [ -f "$work/offlineapp/.loki/lib/base/package.tdm" ]; then
+  ok "the offline fixture installs online first"
+else
+  bad "offline fixture install gave status $status" "$out"
+fi
+
+mv "$work/repo/index.tdm" "$work/repo/index.tdm.hidden"
+mv "$work/repo/liba-0.1.0.tar.gz" "$work/repo/liba-0.1.0.tar.gz.hidden"
+mv "$work/repo/base-0.1.0.tar.gz" "$work/repo/base-0.1.0.tar.gz.hidden"
+rm -rf "$work/offlineapp/.loki/lib" "$work/offlineapp/.loki/bin"
+
+out=$(cd "$work/offlineapp" && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Installed 2 locked package(s) from loki.lock (offline)' \
+   && [ -f "$work/offlineapp/.loki/lib/liba/package.tdm" ] && [ -f "$work/offlineapp/.loki/lib/base/package.tdm" ] \
+   && (cd "$work/offlineapp" && "$loki" verify >/dev/null 2>&1); then
+  ok "install --offline restores the link farm from the lock and store with the catalog and tarballs gone"
+else
+  bad "install --offline gave status $status" "$out"
+fi
+
+out=$(cd "$work/offlineapp" && "$loki" build --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished'; then
+  ok "build --offline builds from the lock and store without the catalog"
+else
+  bad "build --offline gave status $status" "$out"
+fi
+
+cp "$work/rolling/build.txt" "$work/rolling/build.txt.before"
+printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
+out=$(cd "$work/offlineapp" && "$loki" build --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "--offline skips the rolling-release check"
+else
+  bad "--offline build with a newer release gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'out of date'; then
+  ok "a non-offline command still refuses an outdated build"
+else
+  bad "non-offline build with a newer release gave status $status" "$out"
+fi
+cp "$work/rolling/build.txt.before" "$work/rolling/build.txt"
+rm -f "$work/rolling/build.txt.before"
+
+mkdir -p "$work/offlinenolock/src"
+printf 'name = "offlinenolock"\nloki = "loki.toon"\n' > "$work/offlinenolock/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/offlinenolock/loki.toon"
+printf 'println("offlinenolock");\n' > "$work/offlinenolock/src/main.tdm"
+out=$(cd "$work/offlinenolock" && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing' \
+   && printf '%s' "$out" | grep -q 'offline'; then
+  ok "install --offline with no lock names the missing file and refuses to resolve"
+else
+  bad "install --offline with no lock gave status $status" "$out"
+fi
+out=$(cd "$work/offlinenolock" && "$loki" build --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "build --offline with no lock refuses before building"
+else
+  bad "build --offline with no lock gave status $status" "$out"
+fi
+
+cp "$work/offlineapp/loki.toon" "$work/offlineapp/loki.toon.before"
+sed -i 's/liba,0.1.0/liba,0.2.0/' "$work/offlineapp/loki.toon"
+out=$(cd "$work/offlineapp" && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'out of date' \
+   && printf '%s' "$out" | grep -q -- '--offline refuses'; then
+  ok "install --offline refuses a stale lock instead of resolving"
+else
+  bad "install --offline with a stale lock gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" build --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'out of date'; then
+  ok "build --offline refuses a stale lock instead of resolving"
+else
+  bad "build --offline with a stale lock gave status $status" "$out"
+fi
+cp "$work/offlineapp/loki.toon.before" "$work/offlineapp/loki.toon"
+rm -f "$work/offlineapp/loki.toon.before"
+
+rm -rf "$(cd "$work/offlineapp" && store_of liba)" "$(cd "$work/offlineapp" && store_of base)"
+out=$(cd "$work/offlineapp" && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q -- '--offline will not fetch' \
+   && [ ! -d "$(cd "$work/offlineapp" && store_of liba)" ]; then
+  ok "install --offline refuses a missing store entry instead of fetching it"
+else
+  bad "install --offline with a missing store entry gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" build --offline 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q -- '--offline will not fetch'; then
+  ok "build --offline refuses a missing store entry instead of fetching it"
+else
+  bad "build --offline with a missing store entry gave status $status" "$out"
+fi
+
+mv "$work/repo/index.tdm.hidden" "$work/repo/index.tdm"
+mv "$work/repo/liba-0.1.0.tar.gz.hidden" "$work/repo/liba-0.1.0.tar.gz"
+mv "$work/repo/base-0.1.0.tar.gz.hidden" "$work/repo/base-0.1.0.tar.gz"
+out=$(cd "$work/offlineapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/offlineapp/.loki/lib/liba/package.tdm" ]; then
+  ok "the offline fixture restores its store online"
+else
+  bad "restoring the offline fixture gave status $status" "$out"
+fi
+
+out=$(cd "$work/offlineapp" && "$loki" --offline search hello 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki search: --offline cannot fetch the catalog'; then
+  ok "search --offline refuses to fetch the catalog"
+else
+  bad "search --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline info liba 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki info: --offline cannot fetch the catalog'; then
+  ok "info --offline refuses to fetch the catalog"
+else
+  bad "info --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline outdated 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki outdated: --offline cannot fetch the catalog'; then
+  ok "outdated --offline refuses to fetch the catalog when packages are locked"
+else
+  bad "outdated --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline refresh 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki refresh: --offline cannot fetch the catalog'; then
+  ok "refresh --offline refuses to fetch the catalog"
+else
+  bad "refresh --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline add liba 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki add: --offline cannot resolve dependencies'; then
+  ok "add --offline refuses to resolve dependencies"
+else
+  bad "add --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline remove liba 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki remove: --offline cannot resolve dependencies'; then
+  ok "remove --offline refuses to resolve dependencies"
+else
+  bad "remove --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline update 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki update: --offline cannot fetch a release'; then
+  ok "update --offline refuses to fetch a release"
+else
+  bad "update --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline tandem install 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki tandem install: --offline cannot download a Tandem release'; then
+  ok "tandem install --offline refuses to download a Tandem release"
+else
+  bad "tandem install --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline publish 0.1.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki publish: --offline cannot open a pull request'; then
+  ok "publish --offline refuses to open a pull request"
+else
+  bad "publish --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline publish 0.1.0 --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'dry run: nothing was sent'; then
+  ok "publish --dry-run is allowed offline"
+else
+  bad "publish --dry-run offline gave status $status" "$out"
+fi
+
+out=$(cd "$work/offlineapp" && "$loki" --offline doctor 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'catalog' \
+   && printf '%s' "$out" | grep -q 'skipped (--offline)'; then
+  ok "doctor --offline skips the catalog check and still checks the rest"
+else
+  bad "doctor --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'ok liba 0.1.0'; then
+  ok "verify --offline checks the store and links without the network"
+else
+  bad "verify --offline gave status $status" "$out"
+fi
+out=$(cd "$work/offlineapp" && "$loki" --offline list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^liba 0.1.0 '; then
+  ok "list --offline reads the lock without the network"
+else
+  bad "list --offline gave status $status" "$out"
+fi
+
+mkdir -p "$work/offlineempty/src"
+printf 'name = "offlineempty"\nloki = "loki.toon"\n' > "$work/offlineempty/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/offlineempty/loki.toon"
+printf 'println("offlineempty");\n' > "$work/offlineempty/src/main.tdm"
+(cd "$work/offlineempty" && "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/offlineempty" && "$loki" --offline outdated 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'everything is current'; then
+  ok "outdated --offline answers from a lock with no packages"
+else
+  bad "outdated --offline with no packages gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------ catalog search and info
 
 printf '# claims\nhello octocat/hello\ngizmo octocat/gizmo\n' > "$work/repo/claims.tdm"
