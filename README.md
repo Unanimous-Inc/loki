@@ -173,8 +173,8 @@ With a current lock, `--locked` resolves nothing and rewrites no lock; `loki
 install --locked` installs from the lock alone — fetching any missing or
 mismatched vendor tree from the url and sha256 the lock records, and installing
 its bins and modules — without reading the catalog. A lock resolved against a
-different `catalog` than the manifest names is out of date, and `--locked`
-refuses it.
+different `catalog` than the manifest names (or the default when it names none)
+is out of date, and `--locked` refuses it.
 
 `verify` recomputes every locked tree digest from `vendor/` (direct and
 transitive packages alike), checks that every installed package's entry is

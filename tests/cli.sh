@@ -805,6 +805,20 @@ fi
 cp package.tdm.before package.tdm
 rm -f package.tdm.before
 
+cp package.tdm package.tdm.before
+sed -i '/^catalog = /d' package.tdm
+"$loki" list >/dev/null 2>&1
+out=$("$loki" install --locked 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'catalog = "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"' loki.lock; then
+  ok "a lock resolved against a removed catalog is rewritten to the default"
+else
+  bad "removing catalog left the lock stale (status $status)" "$out; $(grep '^catalog' loki.lock 2>/dev/null)"
+fi
+cp package.tdm.before package.tdm
+"$loki" install >/dev/null 2>&1
+rm -f package.tdm.before
+
 mkdir -p "$work/lockver/src"
 printf 'name = "lockver"\nentry = "src/main.tdm"\ndeps = []\nrequire = []\n' > "$work/lockver/package.tdm"
 printf 'println("lockver");\n' > "$work/lockver/src/main.tdm"

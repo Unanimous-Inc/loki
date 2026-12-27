@@ -52,7 +52,7 @@ export fn ctxFor(opts: Options): Ctx {
     if (opts.locked) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
     }
-    const fresh = lock.resolve(root, lock.empty(root.catalog));
+    const fresh = lock.resolve(root, lock.empty(root.catalog), registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
@@ -62,7 +62,7 @@ export fn ctxFor(opts: Options): Ctx {
     if (opts.locked) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
-    const fresh = lock.resolve(root, current);
+    const fresh = lock.resolve(root, current, registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
@@ -860,7 +860,7 @@ export fn add(ctx: Ctx, arg: string): number {
   const depDirs: string[] = [];
   for (const d of deps) { depDirs.push(u.abs(d, ctx.root.dir)); }
   const next = mf.withDepsList(ctx.root, deps, depDirs);
-  const fresh = lock.resolve(next, ctx.locked);
+  const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
   try {
     installChanged(ctx, ctx.locked, fresh);
   } catch (e) {
@@ -890,7 +890,7 @@ export fn remove(ctx: Ctx, name: string): number {
     const depDirs: string[] = [];
     for (const d of keep) { depDirs.push(u.abs(d, ctx.root.dir)); }
     const next = mf.withDepsList(ctx.root, keep, depDirs);
-    const fresh = lock.resolve(next, ctx.locked);
+    const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
     fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
     lock.write(ctx.root.dir, fresh);
     pruneDiff(ctx, ctx.locked, fresh);

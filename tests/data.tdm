@@ -144,27 +144,27 @@ assert(contains(extraPath, "geometry is locked as a path dependency but is not i
 const prev = lock.empty("https://cat.example/index.tdm");
 prev.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
 prev.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
-const resolved = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), prev);
+const resolved = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), prev, "https://cat.example/index.tdm");
 assert(resolved.packages.length === 2, "resolve keeps the transitive package");
 assert(lock.has(resolved, "b"), "resolve keeps b");
-assert(resolved.catalog === "https://cat.example/index.tdm", "resolve keeps the previous catalog when the manifest names none");
+assert(resolved.catalog === "https://cat.example/index.tdm", "resolve records the effective catalog when the manifest names none");
 assert(lock.check(manifestFor([mf.req("a", "0.1.0")], "", []), resolved, "https://cat.example/index.tdm") === "", "the resolved lock checks clean");
 
 const withOrphan = lock.empty("https://cat.example/index.tdm");
 withOrphan.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", []));
 withOrphan.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
-const dropped = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), withOrphan);
+const dropped = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), withOrphan, "https://cat.example/index.tdm");
 assert(dropped.packages.length === 1 && lock.has(dropped, "a") && !lock.has(dropped, "b"), "resolve drops an unreachable package");
 
 let missingResolve = "";
-try { lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), noB); } catch (e) { missingResolve = String(e); }
+try { lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), noB, "https://cat.example/index.tdm"); } catch (e) { missingResolve = String(e); }
 assert(contains(missingResolve, "b 0.1.0 is required but not locked"), missingResolve);
 
 const conflictPrev = lock.empty("https://cat.example/index.tdm");
 conflictPrev.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
 conflictPrev.packages.push(lock.locked("b", "0.2.0", "https://x/b.tgz", "bb", "tb", []));
 let conflict = "";
-try { lock.resolve(manifestFor([mf.req("b", "0.2.0"), mf.req("a", "0.1.0")], "", []), conflictPrev); } catch (e) { conflict = String(e); }
+try { lock.resolve(manifestFor([mf.req("b", "0.2.0"), mf.req("a", "0.1.0")], "", []), conflictPrev, "https://cat.example/index.tdm"); } catch (e) { conflict = String(e); }
 assert(contains(conflict, "b 0.1.0 is required but 0.2.0 is locked"), conflict);
 
 // --- source slugs ---------------------------------------------------------

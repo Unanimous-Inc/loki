@@ -264,9 +264,10 @@ export fn satisfies(want: string, have: string): boolean {
 // when they still satisfy the requirement (exactly, when pinned; any resolved
 // version, when rolling), and their own `require` edges are carried with them,
 // which is what makes the build deterministic and offline; a requirement this
-// build cannot place is named, not guessed.
-export fn resolve(m: Manifest, previous: Lock): Lock {
-  const lock = empty(m.catalog.length > 0 ? m.catalog : previous.catalog);
+// build cannot place is named, not guessed. The lock records the catalog the
+// manifest names, or the effective `catalog` when it names none.
+export fn resolve(m: Manifest, previous: Lock, catalog: string): Lock {
+  const lock = empty(m.catalog.length > 0 ? m.catalog : catalog);
   const queue: Req[] = [];
   for (const r of m.requires) { queue.push(r); }
   let pos = 0;
