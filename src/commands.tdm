@@ -666,6 +666,26 @@ fn pruneDiff(ctx: Ctx, from: Lock, to: Lock): void {
   }
 }
 
+// Installs bins and modules for path dependencies and registry packages that
+// are new in `fresh` compared with `previous`.
+fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
+  const root = installRoot(ctx);
+  for (const p of fresh.paths) {
+    if (lockHasPath(previous, p.name)) { continue; }
+    const dep = mf.load(p.dir);
+    if (dep.bins.length > 0) { installOne(root.binRoot, dep.name, dep.dir, dep.bins, dep.links); }
+    installModule(root, dep);
+  }
+  for (const p of fresh.packages) {
+    let old = "";
+    for (const q of previous.packages) { if (q.name === p.name) { old = q.version; } }
+    if (old === p.version) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+}
+
 export fn install(ctx: Ctx): number {
   const previous = ctx.locked;
   if (ctx.opts.locked) {
@@ -763,9 +783,15 @@ fn registryAdd(ctx: Ctx, arg: string): number {
     : catalog.pickExact(cat, name, asked);
   const requires = ctx.root.requires.slice();
   requires.push(mf.req(name, asked.length === 0 ? entry.version : asked));
+  const next = mf.withRequiresList(ctx.root, requires);
+  const fresh = registry.resolve(next, ctx.locked, false);
+  try {
+    installChanged(ctx, ctx.locked, fresh);
+  } catch (e) {
+    pruneDiff(ctx, fresh, ctx.locked);
+    throw e;
+  }
   fs.writeFile(ctx.root.file, withRequires(ctx.root, requires));
-  const reread = mf.load(ctx.root.dir);
-  const fresh = registry.resolve(reread, ctx.locked, false);
   lock.write(ctx.root.dir, fresh);
   const said = asked === "rolling" ? "rolling (resolved " + entry.version + ")" : entry.version;
   u.eline("     Added " + name + " " + said + " from " + cat.source);
@@ -790,9 +816,17 @@ export fn add(ctx: Ctx, arg: string): number {
   const deps = ctx.root.deps.slice();
   deps.push(arg);
   deps.sort();
+  const depDirs: string[] = [];
+  for (const d of deps) { depDirs.push(u.abs(d, ctx.root.dir)); }
+  const next = mf.withDepsList(ctx.root, deps, depDirs);
+  const fresh = lock.resolve(next, ctx.locked);
+  try {
+    installChanged(ctx, ctx.locked, fresh);
+  } catch (e) {
+    pruneDiff(ctx, fresh, ctx.locked);
+    throw e;
+  }
   fs.writeFile(ctx.root.file, withDeps(ctx.root, deps));
-  const reread = mf.load(ctx.root.dir);
-  const fresh = lock.resolve(reread, ctx.locked);
   lock.write(ctx.root.dir, fresh);
   u.eline("     Added " + dep.name + " (" + arg + ")");
   return 0;
