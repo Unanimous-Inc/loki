@@ -26,7 +26,7 @@ export interface PathDep {
 }
 
 export interface Lock {
-  version: number;
+  version: f64;
   catalog: string;
   packages: Locked[];
   paths: PathDep[];
@@ -291,9 +291,9 @@ export fn resolve(m: Manifest, previous: Lock, catalog: string): Lock {
       throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + lockedItem.version + " is locked");
     }
     let entry = lockedItem;
-    const vendored = u.join(m.dir, "vendor/" + lockedItem.name);
-    if (mf.exists(vendored)) {
-      const dep = mf.load(vendored);
+    const stored = u.storeEntry(lockedItem.sha256);
+    if (mf.exists(stored)) {
+      const dep = mf.load(stored);
       entry = withBins(lockedItem, dep.bins, dep.links);
     }
     lock.packages.push(entry);

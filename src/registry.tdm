@@ -1,10 +1,11 @@
-// Registry resolution and fetching: what `install`, `add`, `update` and
+// Registry resolution and fetching: what `install`, `add`, `refresh` and
 // `remove` do beyond path dependencies.
 //
 // A requirement is resolved against the catalog the manifest names (or the
-// default catalog), the tarball is downloaded, its sha256 is checked before
-// anything is unpacked, and the unpacked tree is recorded in loki.lock so
-// `verify` can later recompute it without the network.
+// default catalog). The tarball lands once in the shared content-addressed
+// store, keyed by the catalog's sha256; the unpacked tree is recorded in
+// loki.lock so `verify` and every later build can recompute it without the
+// network.
 
 import { Manifest, Req } from "./manifest.tdm";
 import { Lock, Locked } from "./lock.tdm";
@@ -23,118 +24,6 @@ export fn catalogUrl(m: Manifest): string {
   return defaultCatalog();
 }
 
-interface Staged {
-  name: string;
-  dir: string;
-  tree: string;
-}
-
-// Downloads `url`, checks the bytes against `sha256` before writing anything,
-// unpacks into `vendor/.unpack-<name>`, and checks the unpacked tree against
-// `expectedTree` when one is given. A verified entry in the content-addressed
-// store is copied instead of downloading, and a fresh unpack is added to the
-// store. Nothing in `vendor/<name>` is touched until `commit`; a failed
-// resolution leaves the existing tree alone.
-fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTree: string): Staged {
-  const want = sha256.toLowerCase();
-  if (!u.isSha256(want)) {
-    throw new Error("loki.lock: " + name + " has no sha256 digest (got '" + sha256 + "')");
-  }
-  const vendor = u.join(rootDir, "vendor");
-  fs.mkdir(vendor, { recursive: true });
-  const staging = u.join(vendor, ".unpack-" + name);
-  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
-  let storeRoot = "";
-  try { storeRoot = store.root(); } catch (e) { storeRoot = ""; }
-  if (storeRoot.length > 0) {
-    let cached = "";
-    try { cached = store.materialize(storeRoot, want, expectedTree, staging); } catch (e) { cached = ""; }
-    if (cached.length > 0) {
-      return { name: name, dir: staging, tree: cached };
-    }
-  }
-  let res: any = null;
-  try {
-    res = http.get(url);
-  } catch (e) {
-    throw new Error("could not download " + name + " from " + url + ": " + String(e));
-  }
-  const status = Number(res.status);
-  if (status !== 200) {
-    throw new Error("could not download " + name + ": " + url + " answered HTTP " + String(status));
-  }
-  const body = String(res.body);
-  const got = u.sha(body);
-  if (got !== want) {
-    throw new Error("checksum mismatch for " + name + ": catalog says " + want + ", downloaded bytes hash to "
-      + got + " — nothing was written to vendor/" + name);
-  }
-  const tarPath = u.join(vendor, ".download-" + name + ".tar.gz");
-  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
-  fs.writeFile(tarPath, body);
-  let tree = "";
-  try {
-    u.checkTar(tarPath, name, rootDir);
-    fs.mkdir(staging, { recursive: true });
-    const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], rootDir);
-    if (ex.code !== 0) {
-      throw new Error("could not unpack " + name + ": " + ex.err.trim());
-    }
-    if (!fs.exists(u.join(staging, "package.tdm"))) {
-      throw new Error("could not unpack " + name + ": the tarball has no package.tdm at its top level");
-    }
-    tree = lock.treeDigest(staging);
-    if (expectedTree.length > 0 && tree !== expectedTree) {
-      throw new Error("the unpacked tree for " + name + " does not match loki.lock: expected " + expectedTree
-        + ", got " + tree + " — vendor/" + name + " was left untouched");
-    }
-  } catch (e) {
-    if (fs.exists(tarPath)) { fs.unlink(tarPath); }
-    if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
-    throw e;
-  }
-  fs.unlink(tarPath);
-  if (storeRoot.length > 0) {
-    try { store.put(storeRoot, want, staging, tree); } catch (e) { /* the store is a cache; a failed write must not fail the install */ }
-  }
-  return { name: name, dir: staging, tree: tree };
-}
-
-// Moves a staged tree into `vendor/<name>`, keeping the old tree aside until
-// the rename succeeds so a failure cannot leave the package missing.
-fn commit(rootDir: string, name: string, staging: string): void {
-  const vendor = u.join(rootDir, "vendor");
-  const dest = u.join(vendor, name);
-  const backup = u.join(vendor, ".old-" + name);
-  if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
-  if (fs.exists(dest)) { fs.rename(dest, backup); }
-  try {
-    fs.rename(staging, dest);
-  } catch (e) {
-    if (fs.exists(backup)) { fs.rename(backup, dest); }
-    throw e;
-  }
-  if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
-}
-
-fn discard(staged: Staged[]): void {
-  for (const s of staged) {
-    if (fs.exists(s.dir)) { fs.rm(s.dir, { recursive: true, force: true }); }
-  }
-}
-
-// Downloads `url`, checks the bytes against `sha256` before writing anything
-// to `vendor/<name>`, unpacks them into a staging directory, and only then
-// swaps the tree into place. When `expectedTree` is non-empty the unpacked
-// tree must hash to it before the existing `vendor/<name>` is touched, so a
-// re-fetch of a locked package cannot silently replace a verified tree with a
-// different one. Returns the unpacked tree's digest.
-export fn fetch(rootDir: string, name: string, url: string, sha256: string, expectedTree: string): string {
-  const s = stage(rootDir, name, url, sha256, expectedTree);
-  commit(rootDir, s.name, s.dir);
-  return s.tree;
-}
-
 interface Want {
   name: string;
   version: string;   // exact pinned version, or "rolling"
@@ -146,12 +35,19 @@ fn requirer(by: string): string {
   return by;
 }
 
+fn replacePackage(out: Lock, item: Locked): void {
+  for (let i = 0; i < out.packages.length; i++) {
+    if (out.packages[i].name === item.name) { out.packages[i] = item; return; }
+  }
+  out.packages.push(item);
+}
+
 // Resolves every `require` against the catalog, fetching what is missing from
-// `vendor/` and checking its checksum. A pinned requirement keeps exactly the
-// version it names; a rolling one keeps whatever the lock already resolved at
-// install time unless `refresh` (the `update` verb) asks for the catalog's
-// highest published version. Two requirements that cannot agree on a version
-// are an error naming both, never a silent overwrite.
+// the shared store and checking its checksum. A pinned requirement keeps
+// exactly the version it names; a rolling one keeps whatever the lock already
+// resolved at install time unless `refresh` (the `refresh` verb) asks for the
+// catalog's highest published version. Two requirements that cannot agree on a
+// version are an error naming both, never a silent overwrite.
 export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
   const url = catalogUrl(root);
   const out = lock.empty(url);
@@ -167,96 +63,67 @@ export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
   const chosen: Want[] = [];
   for (const r of root.requires) { const w: Want = { name: r.name, version: r.version, by: "" }; queue.push(w); }
   let pos = 0;
-  const staged: Staged[] = [];
-  try {
-    while (pos < queue.length) {
-      const want = queue[pos];
-      pos = pos + 1;
-      if (lock.has(out, want.name)) {
-        const have = lock.find(out, want.name);
-        if (lock.satisfies(want.version, have.version)) { continue; }
-        let first = want;
-        for (const c of chosen) { if (c.name === want.name) { first = c; break; } }
-        throw new Error("cannot resolve " + want.name + ": " + requirer(first.by) + " requires " + first.version
-          + " but " + requirer(want.by) + " requires " + want.version);
-      }
-      const rolling = mf.isRolling(want.version);
-      const prevHas = lock.has(previous, want.name);
-      const prev = prevHas ? lock.find(previous, want.name) : lock.locked("", "", "", "", "", []);
-      let version = "";
-      let src = "";
-      let digest = "";
-      const keepPrev = prevHas && (rolling ? !refresh : prev.version === want.version);
-      if (keepPrev) {
-        version = prev.version;
-        src = prev.url;
-        digest = prev.sha256;
-      } else {
-        if (!catLoaded) { cat = catalog.load(url); catLoaded = true; }
-        const entry = rolling ? catalog.pickLatest(cat, want.name) : catalog.pickExact(cat, want.name, want.version);
-        version = entry.version;
-        src = entry.url;
-        digest = entry.sha256;
-      }
-      const vendored = u.join(root.dir, "vendor/" + want.name);
-      let tree = "";
-      let readDir = vendored;
-      const sameArtifact = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase();
-      const reusable = sameArtifact && fs.exists(u.join(vendored, "package.tdm"))
-        && lock.treeDigest(vendored) === prev.tree;
-      if (reusable) {
-        tree = prev.tree;
-      } else {
-        const s = stage(root.dir, want.name, src, digest, sameArtifact ? prev.tree : "");
-        staged.push(s);
-        tree = s.tree;
-        readDir = s.dir;
-      }
-      const dep = mf.load(readDir);
-      const bare = lock.locked(want.name, version, src, digest.toLowerCase(), tree, dep.requires);
-      const item = lock.withBins(bare, dep.bins, dep.links);
-      out.packages.push(item);
-      chosen.push(want);
-      for (const r of dep.requires) {
-        let known = false;
-        for (const q of queue) {
-          if (q.name === r.name && q.version === r.version && q.by === want.name) { known = true; break; }
-        }
-        if (!known) { const w2: Want = { name: r.name, version: r.version, by: want.name }; queue.push(w2); }
-      }
+  while (pos < queue.length) {
+    const want = queue[pos];
+    pos = pos + 1;
+    if (lock.has(out, want.name)) {
+      const have = lock.find(out, want.name);
+      if (lock.satisfies(want.version, have.version)) { continue; }
+      let first = want;
+      for (const c of chosen) { if (c.name === want.name) { first = c; break; } }
+      throw new Error("cannot resolve " + want.name + ": " + requirer(first.by) + " requires " + first.version
+        + " but " + requirer(want.by) + " requires " + want.version);
     }
-  } catch (e) {
-    discard(staged);
-    throw e;
+    const rolling = mf.isRolling(want.version);
+    const prevHas = lock.has(previous, want.name);
+    const prev = prevHas ? lock.find(previous, want.name) : lock.locked("", "", "", "", "", []);
+    let version = "";
+    let src = "";
+    let digest = "";
+    const keepPrev = prevHas && (rolling ? !refresh : prev.version === want.version);
+    if (keepPrev) {
+      version = prev.version;
+      src = prev.url;
+      digest = prev.sha256;
+    } else {
+      if (!catLoaded) { cat = catalog.load(url); catLoaded = true; }
+      const entry = rolling ? catalog.pickLatest(cat, want.name) : catalog.pickExact(cat, want.name, want.version);
+      version = entry.version;
+      src = entry.url;
+      digest = entry.sha256;
+    }
+    const normalized = digest.toLowerCase();
+    const expected = keepPrev && prev.sha256 === normalized ? prev.tree : "";
+    const tree = store.fetch(want.name, version, src, digest, expected);
+    const depDir = store.entryDir(normalized);
+    const dep = mf.load(depDir);
+    const bare = lock.locked(want.name, version, src, normalized, tree, dep.requires);
+    const item = lock.withBins(bare, dep.bins, dep.links);
+    replacePackage(out, item);
+    chosen.push(want);
+    for (const r of dep.requires) {
+      let known = false;
+      for (const q of queue) {
+        if (q.name === r.name && q.version === r.version && q.by === want.name) { known = true; break; }
+      }
+      if (!known) { const w2: Want = { name: r.name, version: r.version, by: want.name }; queue.push(w2); }
+    }
   }
-  for (const s of staged) { commit(root.dir, s.name, s.dir); }
   return out;
 }
 
 // Installs the locked packages from `loki.lock` without consulting the
-// catalog: every package whose vendor tree is missing or does not match the
+// catalog: every package whose store entry is missing or does not match the
 // lock is fetched from the URL and digest the lock records, and the unpacked
-// tree must hash to the locked tree before it replaces anything. Every tree
-// is staged before any is committed, so a failed download leaves vendor/ as
-// it was.
+// tree must hash to the locked tree before it is used.
 export fn installLocked(root: Manifest, locked: Lock): void {
-  const staged: Staged[] = [];
-  try {
-    for (const p of locked.packages) {
-      const vendored = u.join(root.dir, "vendor/" + p.name);
-      if (fs.exists(u.join(vendored, "package.tdm")) && lock.treeDigest(vendored) === p.tree) {
-        continue;
-      }
-      staged.push(stage(root.dir, p.name, p.url, p.sha256, p.tree));
-    }
-  } catch (e) {
-    discard(staged);
-    throw e;
+  for (const p of locked.packages) {
+    const problem = store.check(p.name, p.version, p.sha256, p.tree);
+    if (problem.length === 0) { continue; }
+    store.fetch(p.name, p.version, p.url, p.sha256, p.tree);
   }
-  for (const s of staged) { commit(root.dir, s.name, s.dir); }
 }
 
 export fn isRegistryName(arg: string): boolean {
   return arg.length > 0 && arg.indexOf("/") < 0;
 }
-
