@@ -50,12 +50,14 @@ reports every lock, store, link and reproducibility finding in one offline run.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
-`install --locked` installs from the lock alone), `--force` (rebuild even when
-current), `-v` (a unit's output when it succeeds), `--global` (install into
-`$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
-accepted), `--check` / `--stdout` (with `fmt`), `--strict` (with `audit`:
-treat warnings as failures), `--all` / `--json` (with `outdated`), `--lib`
-(with `init`: create a library package instead of a binary).
+`install --locked` installs from the lock alone), `--offline` (use `loki.lock`
+and the shared store only: skip the rolling-release check and refuse commands
+that need the network), `--force` (rebuild even when current), `-v` (a unit's
+output when it succeeds), `--global` (install into `$LOKI_PREFIX`, the old
+`--use-experimental-global-install` spelling is still accepted), `--check` /
+`--stdout` (with `fmt`), `--strict` (with `audit`: treat warnings as failures),
+`--all` / `--json` (with `outdated`), `--lib` (with `init`: create a library
+package instead of a binary).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -281,6 +283,18 @@ When the lock is
 missing or out of date, the command rewrites it first — unless `--locked` was
 given, in which case loki refuses to resolve and says what is stale and why. With
 a current lock, `--locked` writes nothing at all.
+
+`--offline` is the stricter form: it never resolves and never fetches. A
+missing or stale `loki.lock`, or a locked store entry that is missing or does
+not match the lock, is an error naming what is wrong; `install --offline`
+rebuilds the link farm and modules from the store, and `build`, `check`, `run`,
+`test` and `bench` build from the same lock and store. `doctor --offline` skips
+its catalog check and reports it as skipped. Commands whose job is to fetch
+refuse `--offline` by name: `update`, `upgrade`, `refresh`, `add`, `remove`,
+`search`, `info`, `outdated` when packages are locked, `publish` without
+`--dry-run`, and `tandem install`. `verify`, `list`, `why`, `tree`, `audit`,
+`lint`, `fmt`, `init`, `store`, `clean`, `script`, `outdated` with no locked
+packages, and `publish --dry-run` work without the network.
 
 `verify` recomputes every locked tree digest from the shared store, checks that
 every installed package's entry is where a bare import will look for it, and
@@ -512,9 +526,14 @@ whose sha256 is not a 64-digit hex digest, and a tarball holding a symlink,
 hardlink or device node, or a path outside the package directory. `install`
 fetches every locked requirement whose store entry is missing or no longer
 matches the lock; `install --locked` does the same from `loki.lock` alone,
-without consulting the catalog.
+without consulting the catalog. `install --offline` goes one step further: it
+uses only the lock and the shared store, refuses a missing or stale lock or a
+missing or corrupt store entry, and never fetches a tarball.
 
 ```
+$ loki install --offline
+     Installed 2 locked package(s) from loki.lock (offline)
+
 $ loki refresh
      Updated loki.lock: 0 path dependency(ies), 2 locked package(s)
 
@@ -529,8 +548,9 @@ changed and rewrites the lock; a pinned requirement stays at its exact version.
 shim and links, and rewrites the lock.
 
 `verify` itself is still offline: it recomputes each store entry's tree digest
-and refuses a tree that was edited after it was fetched. The only network call
-any command makes before it runs is the rolling-release check below.
+and refuses a tree that was edited after it was fetched. Apart from the
+rolling-release check below (which `--offline` skips), the only network calls
+are the catalog and tarball fetches named above.
 
 ### What a fetch checks, and what it does not
 
@@ -633,9 +653,10 @@ reads, and matches loki.toon and the catalog), `locked` (every locked package's
 store tree matches the lock), `links` (every declared binary has its link),
 `modules` (every installed module's entry exists), and `catalog` (the catalog
 named by the project, or the default, is reachable when the project has
-registry requirements or names a catalog). A missing lock skips the locked
-check; a missing package skips every project check. `loki doctor` does not
-resolve or write anything.
+registry requirements or names a catalog; with `--offline` the check is
+reported as `skipped (--offline)` instead of fetching). A missing lock skips
+the locked check; a missing package skips every project check. `loki doctor`
+does not resolve or write anything.
 
 ## Auditing the lock and store
 
@@ -691,7 +712,9 @@ with the Tandem releases it supports). Before answering any command except
 - a different build: loki says so plainly and stops, and `loki update` is the
   one command it still runs;
 - the release site cannot be reached: the command runs, because an offline box
-  cannot learn that it is old.
+  cannot learn that it is old;
+- `--offline` was given: the check is skipped, so an offline command never
+  waits on the release site.
 
 ```text
 loki: this loki (build bb53d874c164) is out of date: the latest release is build 7e1c9a0f… . Loki is rolling, so no other command runs until you run `loki update`.
