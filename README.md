@@ -21,6 +21,7 @@ loki publish <version>  # build the tarball, hash it, open the catalog pull requ
 loki update           # replace this loki with the latest rolling release
 loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
+loki doctor           # check the compiler, store, links, catalog and lock consistency
 loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
@@ -28,7 +29,9 @@ loki tandem install | list | use | default | current | uninstall
 Dependency commands read and write the lockfile: `install`, `add <path>`,
 `remove <name>`, `refresh`, `list`, `verify`. `loki search` and `loki info`
 read the catalog and its claims ledger; `loki store` shows the shared package
-cache and `loki store clean` empties it.
+cache and `loki store clean` empties it; `loki doctor` checks the compiler,
+store, package, path dependencies, lock, vendor trees, links, modules and
+catalog and exits non-zero when any check fails.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
@@ -378,6 +381,37 @@ default catalog outside a package. The claims ledger is read from `claims.tdm`
 beside the catalog; a catalog without one shows `-` in search and
 `(unclaimed)` in info. `loki info` refuses a name the catalog does not publish
 and names the catalog it asked.
+
+## Diagnostics
+
+`loki doctor` checks the pieces a project depends on and prints one line per
+check, `ok` or `FAIL`, with a detail that names what is broken and the command
+that repairs it. It exits 1 when any check fails:
+
+```
+$ loki doctor
+ok   compiler  4.13.0 (TANDEM=/usr/local/bin/tandem) at /usr/local/bin/tandem
+ok   store  2 entry(ies) in /home/you/.loki/store
+ok   package  app in /home/you/app
+ok   deps  2 path dependency(ies) load
+ok   lock  0 package(s), 2 path dependency(ies)
+ok   vendor  no locked packages
+ok   links  no installed binaries
+ok   modules  installed modules are importable
+ok   catalog  11 entries at https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm
+doctor: 9 check(s) ok
+```
+
+The checks are: `compiler` (the selected Tandem resolves and is supported),
+`store` (no corrupt entry in the content-addressed store), `package` (the
+manifest loads), `deps` (every path dependency loads), `lock` (loki.lock exists,
+reads, and matches package.tdm and the catalog), `vendor` (every locked package
+is in vendor/ and its tree digest matches the lock), `links` (every declared
+binary has its link), `modules` (every installed module's entry exists), and
+`catalog` (the catalog named by the project, or the default, is reachable when
+the project has registry requirements or names a catalog). A missing lock skips
+the vendor check; a missing package skips every project check. `loki doctor`
+does not resolve or write anything.
 
 ## Rolling release: there is no old loki
 
