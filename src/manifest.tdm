@@ -88,6 +88,17 @@ export fn kinds(): string {
   return "library, binary, test, benchmark";
 }
 
+// A package name a catalog can hold: letters, digits, `-`, `_` and `.`.
+export fn isPackageName(n: string): boolean {
+  if (n.length === 0) { return false; }
+  for (let i = 0; i < n.length; i++) {
+    const c = n[i];
+    const live = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    if (!live && c !== "-" && c !== "_" && c !== ".") { return false; }
+  }
+  return true;
+}
+
 export fn fileFor(dir: string): string {
   return u.join(dir, "package.tdm");
 }
