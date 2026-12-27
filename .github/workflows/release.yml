@@ -48,11 +48,11 @@ jobs:
           sudo apt-get install -y -qq clang
 
       - name: Build tandem (the compiler loki is written in)
-        env:
-          TANDEM_TAG: v4.12.0
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "$TANDEM_TAG" https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          # loki follows tandem main: TOON (loki.toon) and the numeric-width
+          # types are on main, and the next release carries both.
+          git clone --depth 1 https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
           make -C "$RUNNER_TEMP/tandem" -j"$(nproc)"
           "$RUNNER_TEMP/tandem/bin/tandem" --version
           echo "$RUNNER_TEMP/tandem/bin" >> "$GITHUB_PATH"

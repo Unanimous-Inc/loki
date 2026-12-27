@@ -96,6 +96,20 @@ export fn exists(dir: string): boolean {
   return fs.exists(fileFor(dir));
 }
 
+// The loki manifest path named by package.tdm, or loki.toon when it names
+// none. Reads only package.tdm's metadata, so a formatter can find the file
+// without loading or validating the whole manifest.
+export fn toonFileFor(dir: string): string {
+  const file = fileFor(dir);
+  if (!fs.exists(file)) {
+    throw new Error("no package.tdm in " + dir);
+  }
+  const doc = parseFile(file);
+  let rel = strOf(field(doc.root, "loki"), "");
+  if (rel.length === 0) { rel = "loki.toon"; }
+  return u.join(dir, rel);
+}
+
 // A copy of the manifest with a different `require` list, for resolving a
 // change before anything is written to disk.
 export fn withRequiresList(m: Manifest, requires: Req[]): Manifest {

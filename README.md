@@ -26,11 +26,12 @@ loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
 loki lint             # check package.tdm and loki.toon for errors and publish hazards
+loki fmt              # rewrite loki.toon in canonical TOON form (--check, --stdout)
 loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
 
-Dependency commands read and write the lockfile: `install`, `add <path>`,
+Dependency commands read and write the lockfile: `install`, `add <name|path>`,
 `remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
 and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
@@ -40,14 +41,14 @@ catalog and its claims ledger; `loki store` shows the shared package store and
 package, path dependencies, lock, locked store trees, links, modules and
 catalog and exits non-zero when any check fails; `loki lint` checks
 `package.tdm` and `loki.toon` for errors and publish hazards without resolving
-or building.
+or building; `loki fmt` rewrites `loki.toon` in canonical TOON form.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
 `install --locked` installs from the lock alone), `--force` (rebuild even when
 current), `-v` (a unit's output when it succeeds), `--global` (install into
 `$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
-accepted).
+accepted), `--check` / `--stdout` (with `fmt`).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -161,6 +162,28 @@ It checks `package.tdm`'s keys and types, the required `name`, the `version`,
 every target's kind, sources and roots (and that the files and directories
 exist), duplicate script and profile names, and `bin`/`links` shapes. A clean
 manifest prints `lint: package.tdm and loki.toon clean`.
+
+## Formatting the manifest
+
+`loki fmt` rewrites `loki.toon` in canonical TOON form through
+`TOON.stringify`, without resolving, building or changing what the manifest
+means. It reads `package.tdm` to find the manifest path (or takes an explicit
+path), preserves keys loki does not know, and leaves an already canonical file
+byte-identical:
+
+```
+$ loki fmt
+     formatted loki.toon
+
+$ loki fmt
+     loki.toon is already formatted
+```
+
+`loki fmt --check` writes nothing and exits 1 when the file is not canonical,
+so CI can enforce it; `loki fmt --stdout` prints the canonical bytes and writes
+nothing. Because TOON comments are not part of the value model, a file with
+`#` comment lines is refused rather than silently losing them. `loki fmt` does
+not need a compiler.
 
 ## Units and fingerprints
 
@@ -685,10 +708,10 @@ tarball and verifies the pull request author owns `source`; `Unanimous-Inc/packa
 
 ## Proof
 
-`examples/workspace` is three packages: `geometry` and `units` (leaves, one
-library target each) and `app`, whose binary depends on both, with a test target
-of two units and a benchmark. Measured on the development box (2 cores, load
-2.4), `tandem 4.12.0`:
+`examples/workspace` is four packages: `geometry` and `units` (leaves, one
+library target each), `tool` (a binary installed under two names), and `app`,
+whose binary depends on both leaves, with a test target of two units and a
+benchmark. Measured on the development box (2 cores, load 2.4), `tandem 4.12.0`:
 
 ```
 $ cd examples/workspace/app && loki build -j2      # from nothing
@@ -721,3 +744,11 @@ make test       # tandem run tests/data.tdm && sh tests/cli.sh bin/loki
 
 `make` uses the compiler directly only for bootstrapping; `loki build` in this
 repository builds loki with loki's own manifest.
+
+## Logo
+
+The Cyanotype 01 logo assets live in `assets/`: `logo.svg` for dark grounds,
+`logo-light.svg` for light grounds, `logo-on-field.svg` for Field Cobalt
+grounds, `logo-mono.svg` and `mark-mono.svg` in `currentColor`, plus `mark.svg`
+and `wordmark.svg`.
+

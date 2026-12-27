@@ -1,0 +1,18 @@
+entry: src/main.tdm
+deps: []
+targets[2]:
+  - name: loki
+    kind: binary
+    sources[1]: src/main.tdm
+    roots[1]: src
+  - name: unit
+    kind: test
+    sources[1]: tests/data.tdm
+    roots[2]: src,tests
+profiles[2]:
+  - name: dev
+    flags[1]: "-O0"
+  - name: release
+    flags[1]: "-O2"
+scripts[1]{name,run}:
+  cases,sh tests/cli.sh bin/loki

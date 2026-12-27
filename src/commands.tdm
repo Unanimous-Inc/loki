@@ -14,6 +14,7 @@ import * as search from "./search.tdm";
 import * as why from "./why.tdm";
 import * as tree from "./tree.tdm";
 import * as lint from "./lint.tdm";
+import * as fmt from "./fmt.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -36,6 +37,8 @@ export interface Options {
   globalInstall: boolean;
   dryRun: boolean;  // `publish` with --dry-run: print, send nothing
   repo: string;     // `publish --repo owner/name`: the catalog repository
+  check: boolean;   // `fmt --check`: exit 1 when the file is not canonical
+  stdout: boolean;  // `fmt --stdout`: print the canonical bytes, write nothing
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -459,6 +462,58 @@ export fn lintCmd(opts: Options): f64 {
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
   u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
+  return 0;
+}
+
+// `loki fmt`: canonicalize loki.toon. With no path it reads package.tdm to
+// find the manifest; with a path it formats that file directly. `--check`
+// reports whether the file is canonical without writing; `--stdout` prints the
+// canonical bytes and writes nothing.
+export fn fmtCmd(opts: Options): f64 {
+  if (opts.check && opts.stdout) {
+    throw new Error("loki fmt: --check and --stdout cannot be combined");
+  }
+  let label = "";
+  let file = "";
+  if (opts.words.length > 0) {
+    label = opts.words[0];
+    file = u.abs(label, opts.dir);
+  } else {
+    file = mf.toonFileFor(opts.dir);
+    label = u.base(file);
+  }
+  if (!fs.exists(file)) {
+    throw new Error("loki fmt: " + label + " is missing");
+  }
+  if (!fs.stat(file).isFile) {
+    throw new Error("loki fmt: " + label + " is not a file");
+  }
+  const before = fs.readFile(file);
+  let after = "";
+  try {
+    after = fmt.formatText(before);
+  } catch (e) {
+    throw new Error("loki fmt: " + label + ": " + fmt.reason(e));
+  }
+  const changed = before !== after;
+  if (opts.stdout) {
+    process.stdout.write(after);
+    return 0;
+  }
+  if (opts.check) {
+    if (changed) {
+      u.eline(label + " is not formatted; run `loki fmt`");
+      return 1;
+    }
+    u.line(label + " is formatted");
+    return 0;
+  }
+  if (!changed) {
+    u.eline("     " + label + " is already formatted");
+    return 0;
+  }
+  fs.writeFile(file, after);
+  u.eline("     formatted " + label);
   return 0;
 }
 

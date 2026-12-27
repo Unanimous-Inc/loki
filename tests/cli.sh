@@ -1841,6 +1841,181 @@ else
   bad "lint with no loki.toon gave status $status" "$out"
 fi
 
+# ---------------------------------------------------------------------- fmt
+
+mkfmt() {
+  dir=$1
+  mkdir -p "$dir/src"
+  printf 'name = "fmtapp"\nloki = "loki.toon"\n' > "$dir/package.tdm"
+  printf 'export fn main(): void {}\n' > "$dir/src/main.tdm"
+  cat > "$dir/loki.toon" <<'TOON'
+entry: src/main.tdm
+scripts[2]:
+  - name: a
+    run: echo a
+  - name: b
+    run: echo b
+TOON
+}
+
+mkfmt "$work/fmtapp"
+out=$(cd "$work/fmtapp" && "$loki" fmt --check 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.toon is not formatted; run `loki fmt`' \
+   && grep -q '^  - name: a$' "$work/fmtapp/loki.toon"; then
+  ok "fmt --check refuses a non-canonical loki.toon and writes nothing"
+else
+  bad "fmt --check on a non-canonical file gave status $status" "$out"
+fi
+
+out=$(cd "$work/fmtapp" && "$loki" fmt --stdout 2>/dev/null)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^scripts\[2\]{name,run}:$' \
+   && printf '%s' "$out" | grep -q '^  a,echo a$' \
+   && grep -q '^  - name: a$' "$work/fmtapp/loki.toon"; then
+  ok "fmt --stdout prints canonical TOON and leaves the file alone"
+else
+  bad "fmt --stdout gave status $status" "$out"
+fi
+
+out=$(cd "$work/fmtapp" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'formatted loki.toon' \
+   && grep -q '^scripts\[2\]{name,run}:$' "$work/fmtapp/loki.toon" \
+   && grep -q '^  a,echo a$' "$work/fmtapp/loki.toon"; then
+  ok "fmt rewrites loki.toon in canonical TOON form"
+else
+  bad "fmt gave status $status" "$out"
+fi
+
+before=$(sha256sum "$work/fmtapp/loki.toon" | cut -d' ' -f1)
+out=$(cd "$work/fmtapp" && "$loki" fmt 2>&1)
+status=$?
+after=$(sha256sum "$work/fmtapp/loki.toon" | cut -d' ' -f1)
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'already formatted' && [ "$before" = "$after" ]; then
+  ok "fmt leaves an already canonical file byte-identical"
+else
+  bad "fmt on a canonical file gave status $status" "$out"
+fi
+
+out=$(cd "$work/fmtapp" && "$loki" fmt --check 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki.toon is formatted'; then
+  ok "fmt --check passes a canonical loki.toon"
+else
+  bad "fmt --check on a canonical file gave status $status" "$out"
+fi
+
+out=$(cd "$work/fmtapp" && "$loki" fmt --check --stdout 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'cannot be combined'; then
+  ok "fmt refuses --check and --stdout together"
+else
+  bad "fmt --check --stdout gave status $status" "$out"
+fi
+
+out=$(cd "$work/fmtapp" && TANDEM=/nonexistent/tandem "$loki" fmt --check 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki.toon is formatted'; then
+  ok "fmt does not need a compiler"
+else
+  bad "fmt with no compiler gave status $status" "$out"
+fi
+
+mkfmt "$work/fmtpath"
+out=$(cd "$work" && "$loki" fmt fmtpath/loki.toon 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'formatted fmtpath/loki.toon' \
+   && grep -q '^scripts\[2\]{name,run}:$' "$work/fmtpath/loki.toon"; then
+  ok "fmt accepts an explicit path outside a package"
+else
+  bad "fmt with an explicit path gave status $status" "$out"
+fi
+
+mkfmt "$work/fmtcomment"
+printf '# keep this note\n' >> "$work/fmtcomment/loki.toon"
+cp "$work/fmtcomment/loki.toon" "$work/fmtcomment.before"
+out=$(cd "$work/fmtcomment" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'comment line' \
+   && cmp -s "$work/fmtcomment/loki.toon" "$work/fmtcomment.before"; then
+  ok "fmt refuses a file with comments instead of dropping them"
+else
+  bad "fmt with comments gave status $status" "$out"
+fi
+
+mkfmt "$work/fmtbad"
+printf 'entry: src/main.tdm\nscripts[2]:\n  - name: a\n' > "$work/fmtbad/loki.toon"
+cp "$work/fmtbad/loki.toon" "$work/fmtbad.before"
+out=$(cd "$work/fmtbad" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki fmt: loki.toon:' \
+   && cmp -s "$work/fmtbad/loki.toon" "$work/fmtbad.before"; then
+  ok "fmt reports a TOON parse error and leaves the file alone"
+else
+  bad "fmt with invalid TOON gave status $status" "$out"
+fi
+
+mkfmt "$work/fmtunknown"
+printf 'future: keep\n' >> "$work/fmtunknown/loki.toon"
+out=$(cd "$work/fmtunknown" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q '^future: keep$' "$work/fmtunknown/loki.toon"; then
+  ok "fmt preserves keys loki does not know"
+else
+  bad "fmt with an unknown key gave status $status" "$out"
+fi
+
+mkdir -p "$work/fmtcustom/src"
+printf 'name = "fmtcustom"\nloki = "custom.toon"\n' > "$work/fmtcustom/package.tdm"
+printf 'entry: src/main.tdm\nscripts[1]:\n  - name: a\n    run: echo a\n' > "$work/fmtcustom/custom.toon"
+out=$(cd "$work/fmtcustom" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q '^scripts\[1\]{name,run}:$' "$work/fmtcustom/custom.toon" \
+   && [ ! -e "$work/fmtcustom/loki.toon" ]; then
+  ok "fmt follows the loki manifest path package.tdm names"
+else
+  bad "fmt with a custom manifest name gave status $status" "$out"
+fi
+
+mkdir -p "$work/fmtempty"
+out=$(cd "$work/fmtempty" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "fmt names a directory with no package.tdm"
+else
+  bad "fmt outside a package gave status $status" "$out"
+fi
+
+mkdir -p "$work/fmtmissing"
+printf 'name = "fmtmissing"\nloki = "loki.toon"\n' > "$work/fmtmissing/package.tdm"
+out=$(cd "$work/fmtmissing" && "$loki" fmt 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.toon is missing'; then
+  ok "fmt names a missing loki.toon"
+else
+  bad "fmt with a missing loki.toon gave status $status" "$out"
+fi
+
+out=$(cd "$work" && "$loki" fmt fmtapp 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'is not a file'; then
+  ok "fmt refuses a directory path"
+else
+  bad "fmt on a directory gave status $status" "$out"
+fi
+
+canonical=1
+for f in "$here"/examples/workspace/*/loki.toon; do
+  if ! (cd "$(dirname "$f")" && "$loki" fmt --check >/dev/null 2>&1); then canonical=0; fi
+done
+if ! (cd "$here" && "$loki" fmt --check >/dev/null 2>&1); then canonical=0; fi
+if [ "$canonical" -eq 1 ]; then
+  ok "every loki.toon in the repository is canonical"
+else
+  bad "a loki.toon in the repository is not canonical"
+fi
+
 # --------------------------------------------------------------------- tree
 
 out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
