@@ -737,6 +737,15 @@ else
   bad "install after clean gave status $status" "$out; $(ls -la "$work/ws/cleanapp/.loki" 2>&1)"
 fi
 
+out=$(cd ../tool && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d ../tool/build ] && [ ! -d ../tool/.loki ]; then
+  ok "clean removes the root package's build and .loki links"
+else
+  bad "root package clean gave status $status" "$out; $(ls -la ../tool 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
