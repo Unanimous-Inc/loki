@@ -270,9 +270,11 @@ $ loki install
 to `vendor/<name>`, checks its bytes against the catalog's sha256 **before**
 anything is unpacked, and writes the version, url, sha256, unpacked tree digest
 and the package's own requirements into `loki.lock`. A tarball whose checksum
-does not match is refused and leaves `vendor/<name>` untouched. `install`
-fetches every locked requirement whose vendor tree is missing or no longer
-matches the lock.
+does not match is refused and leaves `vendor/<name>` untouched; so is a lock
+entry whose sha256 is not a 64-digit hex digest, and a tarball holding a
+symlink, hardlink or device node, or a path outside the package directory.
+`install` fetches every locked requirement whose vendor tree is missing or no
+longer matches the lock.
 
 ```
 $ loki refresh
@@ -313,13 +315,15 @@ loki: this loki (build bb53d874c164) is out of date: the latest release is build
 ```
 
 `loki update` downloads `loki-<target>.tar.gz` and `SHA256SUMS` from the latest
-release, refuses a checksum mismatch before writing anything, unpacks to a
-staging directory beside the running binary, runs `loki --version` on the staged
-binary, and `rename`s it over itself in one step. There is no version argument:
-`loki update 4.12.0` is refused with "loki is rolling: there is no version to
-pin". The release is the single tag `latest`, replaced on every push to main;
-no versioned loki release is kept. `LOKI_UPDATE_SITE` points the check and the
-update at a mirror or a local fixture.
+release, refuses a checksum mismatch or a malformed digest before writing
+anything, refuses an archive holding a symlink, hardlink or device node or a
+path outside its directory, unpacks to a staging directory beside the running
+binary, runs `loki --version` on the staged binary, and `rename`s it over itself
+in one step. There is no version argument: `loki update 4.12.0` is refused with
+"loki is rolling: there is no version to pin". The release is the single tag
+`latest`, replaced on every push to main; no versioned loki release is kept.
+`LOKI_UPDATE_SITE` points the check and the update at a mirror or a local
+fixture.
 
 ## Tandem versions
 
@@ -328,7 +332,7 @@ Tandem keeps its releases, and loki manages them the way fnm manages Node:
 ```
 loki tandem install <version|latest>   # into ~/.loki/tandem/<version>/ (or $LOKI_HOME)
 loki tandem list                       # installed, with default and project markers
-loki tandem use <version>              # write .tandem-version in this project
+loki tandem use <version>              # write .tandem-version at the project root
 loki tandem default <version>          # default for projects without a version file
 loki tandem current                    # what this directory resolves to
 loki tandem uninstall <version>
@@ -336,10 +340,21 @@ loki tandem uninstall <version>
 
 Selection order for a build is the `TANDEM` environment variable, then
 `.tandem-version` in this directory or the nearest parent, then the default
-file `~/.loki/tandem/default`, then `tandem` on `PATH`. Installs download
-`tandem-<version>-<target>.tar.gz`, check it against the release's
-`SHA256SUMS`, and write a launcher that exports `TANDEM_RUNTIME` beside the
-compiler (the same layout `tandem`'s `install.sh` uses). `LOKI_TANDEM_SITE` and
+file `~/.loki/tandem/default`, then `tandem` on `PATH`. `loki tandem use`
+writes `.tandem-version` at the project root — the nearest ancestor holding a
+`package.tdm` — so running it from a subdirectory applies to the whole project;
+outside a package it writes in the current directory. `loki tandem current` and
+the build commands name a `TANDEM` path that cannot answer `--version` instead
+of printing an empty version.
+
+Installs download `tandem-<version>-<target>.tar.gz`, check it against the
+release's `SHA256SUMS`, refuse a malformed digest, refuse an archive holding a
+symlink, hardlink or device node or a path outside its directory, require a
+`runtime/` directory and a regular `tandem` binary, and smoke-test the staged
+launcher's `--version` against the requested version before moving it into
+place. The launcher finds its runtime beside itself, so a `LOKI_HOME` with
+spaces or quotes works. An existing directory that is missing the binary or
+runtime is repaired rather than reported as installed. `LOKI_TANDEM_SITE` and
 `LOKI_TANDEM_API` point the manager at a mirror or a local fixture.
 
 Every Tandem release installs, including ones that predate loki support (before

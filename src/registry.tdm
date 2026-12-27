@@ -22,33 +22,13 @@ export fn catalogUrl(m: Manifest): string {
   return defaultCatalog();
 }
 
-fn unsafePath(entry: string): boolean {
-  if (entry.length === 0) { return false; }
-  if (entry[0] === "/") { return true; }
-  const parts = entry.split("/");
-  for (const part of parts) {
-    if (part === "..") { return true; }
-  }
-  return false;
-}
-
-// The tarball's path list must stay inside the directory it is unpacked into.
-fn checkListing(tarPath: string, name: string, rootDir: string): void {
-  const r = u.capture("tar", ["-tzf", tarPath], rootDir);
-  if (r.code !== 0) {
-    throw new Error("cannot read the tarball for " + name + ": " + r.err.trim());
-  }
-  for (const raw of r.out.split("\n")) {
-    const entry = raw.trim();
-    if (unsafePath(entry)) {
-      throw new Error("refusing to unpack " + name + ": the tarball names `" + entry + "`, outside the package directory");
-    }
-  }
-}
-
 // Downloads `url`, checks the bytes against `sha256` before writing anything
 // to `vendor/<name>`, unpacks them, and returns the unpacked tree's digest.
 export fn fetch(rootDir: string, name: string, url: string, sha256: string): string {
+  const want = sha256.toLowerCase();
+  if (!u.isSha256(want)) {
+    throw new Error("loki.lock: " + name + " has no sha256 digest (got '" + sha256 + "')");
+  }
   let res: any = null;
   try {
     res = http.get(url);
@@ -60,7 +40,6 @@ export fn fetch(rootDir: string, name: string, url: string, sha256: string): str
     throw new Error("could not download " + name + ": " + url + " answered HTTP " + String(status));
   }
   const body = String(res.body);
-  const want = sha256.toLowerCase();
   const got = u.sha(body);
   if (got !== want) {
     throw new Error("checksum mismatch for " + name + ": catalog says " + want + ", downloaded bytes hash to "
@@ -73,7 +52,7 @@ export fn fetch(rootDir: string, name: string, url: string, sha256: string): str
   if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
   fs.writeFile(tarPath, body);
   try {
-    checkListing(tarPath, name, rootDir);
+    u.checkTar(tarPath, name, rootDir);
     fs.mkdir(staging, { recursive: true });
     const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], rootDir);
     if (ex.code !== 0) {

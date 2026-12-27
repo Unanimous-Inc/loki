@@ -123,6 +123,9 @@ export fn run(build: string, force: boolean, words: string[]): number {
   if (want.length === 0) {
     throw new Error("SHA256SUMS for the latest loki release has no line for " + name + "; refusing to install unverified bytes");
   }
+  if (!u.isSha256(want)) {
+    throw new Error("SHA256SUMS for the latest loki release has a malformed sha256 for " + name + ": '" + want + "'");
+  }
   const body = getText(base + "/" + name, name);
   const got = u.sha(body);
   if (got !== want) {
@@ -138,22 +141,7 @@ export fn run(build: string, force: boolean, words: string[]): number {
   const tarPath = u.join(staging, name);
   fs.writeFile(tarPath, body);
   try {
-    const list = u.capture("tar", ["-tzf", tarPath], staging);
-    if (list.code !== 0) {
-      throw new Error("cannot read " + name + ": " + list.err.trim());
-    }
-    for (const raw of list.out.split("\n")) {
-      const entry = raw.trim();
-      if (entry.length === 0) { continue; }
-      if (entry[0] === "/") {
-        throw new Error("refusing to unpack " + name + ": it names `" + entry + "`, an absolute path");
-      }
-      for (const part of entry.split("/")) {
-        if (part === "..") {
-          throw new Error("refusing to unpack " + name + ": it names `" + entry + "`, outside its directory");
-        }
-      }
-    }
+    u.checkTar(tarPath, name, staging);
     const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], staging);
     if (ex.code !== 0) {
       throw new Error("could not unpack " + name + ": " + ex.err.trim());

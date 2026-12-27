@@ -112,16 +112,41 @@ fn target(): string {
     + ": Tandem ships Linux x86-64, macOS arm64 and macOS x86-64");
 }
 
-fn probe(bin: string): string {
-  const r = u.capture(bin, ["--version"], process.cwd());
-  if (r.code !== 0) { return ""; }
-  const tokens = r.out.trim().split(" ");
-  for (const t of tokens) {
-    if (t.length > 0 && t[0] >= "0" && t[0] <= "9" && t.indexOf(".") > 0) {
-      try { return normalizeVersion(t); } catch (e) { return ""; }
+export fn versionFromOutput(text: string): string {
+  let token = "";
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text[i] : " ";
+    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      const first = token.length > 0 ? token[0] : "";
+      const digit = first >= "0" && first <= "9";
+      const vdigit = first === "v" && token.length > 1 && token[1] >= "0" && token[1] <= "9";
+      if ((digit || vdigit) && token.indexOf(".") > 0) {
+        try { return normalizeVersion(token); } catch (e) { return ""; }
+      }
+      token = "";
+    } else {
+      token = token + c;
     }
   }
   return "";
+}
+
+fn probeIn(bin: string, cwd: string): string {
+  const r = u.capture(bin, ["--version"], cwd);
+  if (r.code !== 0) { return ""; }
+  return versionFromOutput(r.out);
+}
+
+fn probe(bin: string): string {
+  return probeIn(bin, process.cwd());
+}
+
+fn probeOrThrow(bin: string, what: string): string {
+  const v = probe(bin);
+  if (v.length === 0) {
+    throw new Error(what + " did not answer --version; check that it is a Tandem binary or unset TANDEM");
+  }
+  return v;
 }
 
 // ---------------------------------------------------------------- installed
@@ -158,7 +183,10 @@ export fn installed(): string[] {
 export fn binaryFor(version: string): string {
   const dir = u.join(tandemDir(), version);
   const launcher = u.join(dir, "bin/tandem");
-  if (fs.exists(launcher)) { return launcher; }
+  if (fs.exists(launcher)) {
+    if (fs.exists(u.join(dir, "tandem")) && fs.exists(u.join(dir, "runtime"))) { return launcher; }
+    return "";
+  }
   const plain = u.join(dir, "tandem");
   if (fs.exists(plain)) { return plain; }
   return "";
@@ -193,12 +221,28 @@ export fn projectVersion(dir: string): string {
   try { return normalizeVersion(text); } catch (e) { return ""; }
 }
 
+// The directory a project's `.tandem-version` belongs in: the nearest ancestor
+// holding a package.tdm, or `dir` itself when there is no package above it.
+export fn projectRoot(dir: string): string {
+  const start = u.abs(dir, process.cwd());
+  let cur = start;
+  while (true) {
+    if (fs.exists(u.join(cur, "package.tdm"))) { return cur; }
+    if (cur === "/" || cur === ".") { return start; }
+    const parent = u.dir(cur);
+    if (parent === cur) { return start; }
+    cur = parent;
+  }
+  return start;
+}
+
 // Which compiler the build commands use: TANDEM env, then the project file,
 // then the default, then `tandem` on PATH.
 export fn resolve(dir: string): Picked {
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) {
-    return { bin: env, version: probe(env), source: "TANDEM" };
+    const v = probeOrThrow(env, "TANDEM=" + env);
+    return { bin: env, version: v, source: "TANDEM" };
   }
   const file = findProjectFile(dir);
   if (file.length > 0) {
@@ -274,28 +318,6 @@ fn hashFor(sums: string, asset: string): string {
   return "";
 }
 
-fn unsafePath(entry: string): boolean {
-  if (entry.length === 0) { return false; }
-  if (entry[0] === "/") { return true; }
-  for (const part of entry.split("/")) {
-    if (part === "..") { return true; }
-  }
-  return false;
-}
-
-fn checkListing(tarPath: string, label: string, cwd: string): void {
-  const r = u.capture("tar", ["-tzf", tarPath], cwd);
-  if (r.code !== 0) {
-    throw new Error("cannot read the tarball for " + label + ": " + r.err.trim());
-  }
-  for (const raw of r.out.split("\n")) {
-    const entry = raw.trim();
-    if (unsafePath(entry)) {
-      throw new Error("refusing to unpack " + label + ": the tarball names `" + entry + "`, outside its directory");
-    }
-  }
-}
-
 fn afterKey(body: string, key: string): string {
   const at = body.indexOf("\"" + key + "\"");
   if (at < 0) { return ""; }
@@ -327,8 +349,11 @@ fn install(versionArg: string): number {
   }
   const dest = u.join(tandemDir(), version);
   if (fs.exists(dest)) {
-    u.line("tandem " + version + " is already installed in " + dest);
-    return 0;
+    if (binaryFor(version).length > 0) {
+      u.line("tandem " + version + " is already installed in " + dest);
+      return 0;
+    }
+    u.eline("     replacing incomplete tandem " + version + " in " + dest);
   }
   const asset = "tandem-" + version + "-" + target() + ".tar.gz";
   const base = site() + "/v" + version;
@@ -336,6 +361,9 @@ fn install(versionArg: string): number {
   const want = hashFor(sums, asset);
   if (want.length === 0) {
     throw new Error("SHA256SUMS for tandem " + version + " has no line for " + asset + "; refusing to install unverified bytes");
+  }
+  if (!u.isSha256(want)) {
+    throw new Error("SHA256SUMS for tandem " + version + " has a malformed sha256 for " + asset + ": '" + want + "'");
   }
   const body = getText(base + "/" + asset, asset);
   const got = u.sha(body);
@@ -350,13 +378,17 @@ fn install(versionArg: string): number {
   const tarPath = u.join(tandemDir(), ".download-" + version + ".tar.gz");
   fs.writeFile(tarPath, body);
   try {
-    checkListing(tarPath, "tandem " + version, tandemDir());
+    u.checkTar(tarPath, "tandem " + version, tandemDir());
     const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], tandemDir());
     if (ex.code !== 0) {
       throw new Error("could not unpack tandem " + version + ": " + ex.err.trim());
     }
-    if (!fs.exists(u.join(staging, "runtime"))) {
+    const runtimeDir = u.join(staging, "runtime");
+    if (!fs.exists(runtimeDir)) {
       throw new Error("the tandem " + version + " archive holds no runtime/ directory; it cannot run without it");
+    }
+    if (!fs.stat(runtimeDir).isDirectory) {
+      throw new Error("the tandem " + version + " archive's runtime is not a directory");
     }
     let real = u.join(staging, "tandem");
     const nested = u.join(staging, "bin/tandem");
@@ -367,14 +399,27 @@ fn install(versionArg: string): number {
     if (!fs.exists(real)) {
       throw new Error("the tandem " + version + " archive holds no tandem binary");
     }
+    if (!fs.stat(real).isFile) {
+      throw new Error("the tandem " + version + " archive's tandem binary is not a regular file");
+    }
     fs.chmod(real, 493);
     fs.mkdir(u.join(staging, "bin"), { recursive: true });
     const launcher = "#!/bin/sh\n"
-      + "TANDEM_RUNTIME=\"" + dest + "/runtime\"\n"
+      + "here=$(CDPATH= cd \"$(dirname \"$0\")\" && pwd)\n"
+      + "TANDEM_RUNTIME=\"$here/../runtime\"\n"
       + "export TANDEM_RUNTIME\n"
-      + "exec \"" + u.join(dest, "tandem") + "\" \"$@\"\n";
+      + "exec \"$here/../tandem\" \"$@\"\n";
     fs.writeFile(nested, launcher);
     fs.chmod(nested, 493);
+    const smoke = u.captureTimeout(nested, ["--version"], staging, 10000);
+    const smokeVersion = smoke.code === 0 ? versionFromOutput(smoke.out) : "";
+    if (smokeVersion !== version) {
+      let detail = (smoke.err + smoke.out).trim();
+      if (smoke.timedOut) { detail = "timed out after 10s"; }
+      if (detail.length === 0) { detail = "exit " + String(smoke.code); }
+      throw new Error("the tandem " + version + " archive did not answer `--version` with " + version + ": " + detail);
+    }
+    if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
     fs.rename(staging, dest);
   } catch (e) {
     if (fs.exists(tarPath)) { fs.unlink(tarPath); }
@@ -391,7 +436,7 @@ fn use(versionArg: string, dir: string): number {
   if (binaryFor(version).length === 0) {
     throw new Error("tandem " + version + " is not installed; run `loki tandem install " + version + "` first");
   }
-  const at = u.abs(dir, process.cwd());
+  const at = projectRoot(dir);
   fs.mkdir(at, { recursive: true });
   fs.writeFile(u.join(at, ".tandem-version"), version + "\n");
   u.line("using tandem " + version + " in " + at + " (.tandem-version)");
@@ -451,7 +496,8 @@ fn list(): number {
 fn current(dir: string): number {
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) {
-    u.line(probe(env) + " (TANDEM=" + env + ")");
+    const v = probeOrThrow(env, "TANDEM=" + env);
+    u.line(v + " (TANDEM=" + env + ")");
     return 0;
   }
   const file = findProjectFile(dir);

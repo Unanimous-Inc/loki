@@ -131,6 +131,29 @@ assert(u.secs(26) === "0.03");
 assert(u.secs(1157) === "1.16");
 
 
+// --- archive entries and digests ------------------------------------------
+
+assert(u.isSha256("a".repeat(64)));
+assert(u.isSha256("0123456789abcdef".repeat(4)));
+assert(!u.isSha256("a".repeat(63)));
+assert(!u.isSha256("g".repeat(64)));
+assert(!u.isSha256(""));
+assert(!u.unsafeTarPath("src/main.tdm"));
+assert(!u.unsafeTarPath("./src/main.tdm"));
+assert(!u.unsafeTarPath(""));
+assert(u.unsafeTarPath("/etc/passwd"));
+assert(u.unsafeTarPath("../outside"));
+assert(u.unsafeTarPath("a/../../b"));
+assert(u.unsafeTarPath("a/../b"));
+assert(u.tarEntryAllowed("-"));
+assert(u.tarEntryAllowed("d"));
+assert(!u.tarEntryAllowed("l"));
+assert(!u.tarEntryAllowed("h"));
+assert(!u.tarEntryAllowed("p"));
+assert(!u.tarEntryAllowed("c"));
+assert(!u.tarEntryAllowed("b"));
+assert(!u.tarEntryAllowed(""));
+
 // --- the catalog ----------------------------------------------------------
 
 const cat = catalog.parse(
@@ -164,6 +187,11 @@ assert(tc.compare("4.13.0", "4.12.1") > 0);
 assert(tc.supported("4.12.0"));
 assert(tc.supported("4.13.0"));
 assert(!tc.supported("4.11.0"));
+assert(tc.versionFromOutput("tandem 4.13.0") === "4.13.0");
+assert(tc.versionFromOutput("tandem 4.13.0 (build abc)") === "4.13.0");
+assert(tc.versionFromOutput("tandem\tv4.13.0\n") === "4.13.0");
+assert(tc.versionFromOutput("no version here") === "");
+assert(tc.versionFromOutput("") === "");
 let oldErr = "";
 try { tc.requireSupported("4.11.0"); } catch (e) { oldErr = String(e); }
 assert(contains(oldErr, "older than the 4.12.0") && contains(oldErr, "loki tandem use"), oldErr);
