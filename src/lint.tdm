@@ -99,6 +99,73 @@ fn seenName(seen: string[], name: string): boolean {
   return false;
 }
 
+fn lintDeps(dir: string, root: V, text: string, out: Finding[]): void {
+  const node = field(root, "deps");
+  if (node.kind === "none") { return; }
+  if (node.kind !== "arr") {
+    out.push(finding("error", lineAt(text, node.start), "deps must be an array of strings"));
+    return;
+  }
+  const seen: string[] = [];
+  for (const item of node.items) {
+    if (item.kind !== "str") {
+      out.push(finding("error", lineAt(text, item.start), "deps entries must be strings"));
+      continue;
+    }
+    const dep = item.str;
+    const line = lineAt(text, item.start);
+    if (dep.length === 0) {
+      out.push(finding("error", line, "a deps entry is empty"));
+      continue;
+    }
+    if (seenName(seen, dep)) {
+      out.push(finding("error", line, "two deps entries name '" + dep + "'"));
+    } else {
+      seen.push(dep);
+    }
+    try {
+      const resolved = mf.resolveDep(dep, dir);
+      if (!fs.exists(u.join(resolved, "package.tdm"))) {
+        out.push(finding("error", line, "dependency '" + dep + "' resolves to " + resolved + ", which has no package.tdm"));
+      }
+    } catch (e) {
+      out.push(finding("error", line, "dependency '" + dep + "' is not installed; run `loki add " + dep + "`"));
+    }
+  }
+}
+
+fn lintRequires(root: V, text: string, out: Finding[]): void {
+  const node = field(root, "require");
+  if (node.kind === "none") { return; }
+  if (node.kind !== "arr") {
+    out.push(finding("error", lineAt(text, node.start), "require must be an array of { name = \"...\", version = \"...\" }"));
+    return;
+  }
+  const seen: string[] = [];
+  for (const item of node.items) {
+    if (item.kind !== "obj") {
+      out.push(finding("error", lineAt(text, item.start), "a require entry must be { name = \"...\", version = \"...\" }"));
+      continue;
+    }
+    const rn = strOf(field(item, "name"), "");
+    const rv = strOf(field(item, "version"), "");
+    const line = lineAt(text, item.start);
+    if (rn.length === 0) {
+      out.push(finding("error", line, "a require entry needs a name"));
+    } else if (seenName(seen, rn)) {
+      out.push(finding("error", line, "two requirements are named '" + rn + "'"));
+    } else {
+      seen.push(rn);
+    }
+    const label = rn.length > 0 ? rn : "a requirement";
+    if (rv.length === 0) {
+      out.push(finding("error", line, label + " needs a version (an exact version like \"1.2.0\", or \"rolling\")"));
+    } else if (!mf.isRolling(rv) && !mf.isVersion(rv)) {
+      out.push(finding("error", line, label + " has version '" + rv + "'; a requirement is either an exact version like \"1.2.0\" or the word \"rolling\""));
+    }
+  }
+}
+
 fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
   const out: Finding[] = [];
   const root = doc.root;
@@ -159,6 +226,8 @@ fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
     }
   }
 
+  lintDeps(dir, root, text, out);
+  lintRequires(root, text, out);
 
   if (out.length === 0) {
     try {
