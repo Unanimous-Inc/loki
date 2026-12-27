@@ -1,0 +1,10 @@
+# Changelog
+
+## Unreleased
+
+- `loki fmt` rewrites `loki.toon` in canonical TOON form, with `--check` for CI
+  and `--stdout` for editors; a file with comment lines is refused rather than
+  silently losing them.
+- The repository's own `package.tdm` is split into metadata plus `loki.toon`,
+  so `loki build` builds loki from its own manifest.
+- Logo assets live under `assets/`.
