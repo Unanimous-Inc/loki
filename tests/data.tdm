@@ -14,6 +14,7 @@ import * as lint from "../src/lint.tdm";
 import * as fmt from "../src/fmt.tdm";
 import * as audit from "../src/audit.tdm";
 import * as outdated from "../src/outdated.tdm";
+import * as init from "../src/init.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -574,4 +575,37 @@ const outJson = outdated.json(outRows, false);
 assert(contains(outJson, "\"name\":\"hello\"") && contains(outJson, "\"outdated\":true") && !contains(outJson, "\"name\":\"fresh\""), outJson);
 assert(contains(outdated.json(outRows, true), "\"name\":\"fresh\""), "json --all includes current packages");
 
-println("data: " + String(226) + " assertions ok");
+// --- init -----------------------------------------------------------------
+
+assert(mf.isPackageName("demo") && mf.isPackageName("my-pkg_1.2"), "package names allow letters, digits, - _ .");
+assert(!mf.isPackageName("") && !mf.isPackageName("bad name") && !mf.isPackageName("a/b"), "package names reject empty, spaces and slashes");
+
+const initBin = init.plan("/tmp/demo", "demo", "binary");
+assert(contains(initBin.packageTdm, "name = \"demo\""), initBin.packageTdm);
+assert(contains(initBin.packageTdm, "version = \"0.1.0\""), initBin.packageTdm);
+assert(contains(initBin.packageTdm, "compiler = \"4.12.0\""), initBin.packageTdm);
+assert(contains(initBin.packageTdm, "loki = \"loki.toon\""), initBin.packageTdm);
+assert(initBin.kind === "binary" && initBin.sourceFile === "src/main.tdm", initBin.sourceFile);
+assert(contains(initBin.lokiToon, "entry: src/main.tdm"), initBin.lokiToon);
+assert(contains(initBin.lokiToon, "kind: binary"), initBin.lokiToon);
+assert(contains(initBin.lokiToon, "roots[1]: src"), initBin.lokiToon);
+assert(fmt.formatText(initBin.lokiToon) === initBin.lokiToon, "the generated loki.toon is canonical");
+assert(contains(initBin.sourceText, "hello from demo"), initBin.sourceText);
+assert(initBin.gitignore === "build/\n.loki/\n", initBin.gitignore);
+
+const initLib = init.plan("/tmp/demo", "demo", "library");
+assert(initLib.kind === "library" && initLib.sourceFile === "src/lib.tdm", initLib.sourceFile);
+assert(contains(initLib.lokiToon, "entry: src/lib.tdm"), initLib.lokiToon);
+assert(contains(initLib.lokiToon, "kind: library"), initLib.lokiToon);
+assert(!contains(initLib.lokiToon, "roots"), "a library target has no roots");
+assert(contains(initLib.sourceText, "export fn hello()"), initLib.sourceText);
+assert(fmt.formatText(initLib.lokiToon) === initLib.lokiToon, "the generated library loki.toon is canonical");
+
+let initBadName = "";
+try { init.plan("/tmp/demo", "bad name", "binary"); } catch (e) { initBadName = String(e); }
+assert(contains(initBadName, "not a package name"), initBadName);
+let initBadKind = "";
+try { init.plan("/tmp/demo", "demo", "widget"); } catch (e) { initBadKind = String(e); }
+assert(contains(initBadKind, "unknown package kind"), initBadKind);
+
+println("data: " + String(247) + " assertions ok");
