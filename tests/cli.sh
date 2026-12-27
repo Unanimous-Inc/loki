@@ -1082,6 +1082,143 @@ else
   bad "info without claims gave status $status" "$out"
 fi
 
+# ------------------------------------------------------------------- doctor
+
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^ok   compiler' \
+   && printf '%s' "$out" | grep -q '^ok   store' \
+   && printf '%s' "$out" | grep -q '^ok   package' \
+   && printf '%s' "$out" | grep -q '^ok   deps' \
+   && printf '%s' "$out" | grep -q '^ok   lock' \
+   && printf '%s' "$out" | grep -q '^ok   vendor' \
+   && printf '%s' "$out" | grep -q '^ok   links' \
+   && printf '%s' "$out" | grep -q '^ok   modules' \
+   && printf '%s' "$out" | grep -q '^ok   catalog' \
+   && printf '%s' "$out" | grep -q '^doctor: 9 check(s) ok$'; then
+  ok "doctor passes on a healthy project and names every check"
+else
+  bad "doctor on a healthy project gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+rm -rf vendor/liba
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
+   && printf '%s' "$out" | grep -q 'missing from vendor/' \
+   && printf '%s' "$out" | grep -q 'first: liba'; then
+  ok "doctor names a locked package missing from vendor/"
+else
+  bad "doctor with a missing vendor tree gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf '// tampered\n' >> vendor/liba/src/lib.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL vendor' \
+   && printf '%s' "$out" | grep -q 'do not match the lock' \
+   && printf '%s' "$out" | grep -q 'first: liba'; then
+  ok "doctor names a vendor tree that does not match the lock"
+else
+  bad "doctor with a tampered vendor tree gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+"$loki" add toolpkg@0.1.0 >/dev/null 2>&1
+rm -f .loki/bin/toolpkg
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL links' \
+   && printf '%s' "$out" | grep -q 'toolpkg: bin/toolpkg is missing'; then
+  ok "doctor names a missing installed link"
+else
+  bad "doctor with a missing link gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf '// corrupt\n' >> "$LOKI_HOME/store/$hla/src/lib.tdm"
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL store' \
+   && printf '%s' "$out" | grep -q 'corrupt entry'; then
+  ok "doctor names a corrupt store entry"
+else
+  bad "doctor with a corrupt store entry gave status $status" "$out"
+fi
+"$loki" store clean >/dev/null 2>&1
+
+"$loki" remove toolpkg >/dev/null 2>&1
+"$loki" remove liba >/dev/null 2>&1
+
+cp package.tdm package.tdm.before
+sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL lock' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but not locked'; then
+  ok "doctor names a requirement missing from loki.lock"
+else
+  bad "doctor with a stale lock gave status $status" "$out"
+fi
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+
+mv loki.lock loki.lock.hidden
+out=$("$loki" doctor 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL lock' \
+   && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "doctor names a missing loki.lock"
+else
+  bad "doctor with no lock gave status $status" "$out"
+fi
+
+cp package.tdm package.tdm.before
+sed -i 's|^catalog = .*|catalog = "http://127.0.0.1:1/dead.tdm"|' package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL catalog' \
+   && printf '%s' "$out" | grep -q 'Connection refused'; then
+  ok "doctor names an unreachable catalog"
+else
+  bad "doctor with an unreachable catalog gave status $status" "$out"
+fi
+
+printf 'name = "geometry"\nentry = "src/missing.tdm"\ndeps = []\n' > vendor/geometry/package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q 'vendor/geometry is not importable' \
+   && printf '%s' "$out" | grep -q 'src/missing.tdm'; then
+  ok "doctor names an installed module whose entry is missing"
+else
+  bad "doctor with a broken module gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+mkdir -p "$work/emptyproj"
+out=$(cd "$work/emptyproj" && "$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL package' \
+   && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "doctor names a directory with no package.tdm"
+else
+  bad "doctor outside a package gave status $status" "$out"
+fi
+
+out=$(TANDEM=/nonexistent/tandem "$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL compiler'; then
+  ok "doctor names a compiler that cannot be run"
+else
+  bad "doctor with a broken compiler gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
