@@ -28,7 +28,10 @@ export fn rows(root: Manifest, l: Lock, cat: Catalog): Row[] {
   const out: Row[] = [];
   for (const p of l.packages) {
     let scope = "transitive";
-    if (directIndex(root, p.name) >= 0) { scope = "direct"; }
+    const at = directIndex(root, p.name);
+    if (at >= 0) {
+      scope = mf.isRolling(root.requires[at].version) ? "direct (rolling)" : "direct (pinned)";
+    }
     let latest = "";
     let missing = false;
     try {
