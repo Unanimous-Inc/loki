@@ -897,6 +897,7 @@ else
   bad "tandem current after subdirectory use" "$out"
 fi
 rmdir src/sub 2>/dev/null || true
+rm -f "$work/package.tdm" "$work/.tandem-version"
 mkdir -p "$work/nopkg"
 out=$(cd "$work/nopkg" && "$loki" tandem use 4.13.0 2>&1)
 status=$?
