@@ -1,0 +1,22 @@
+// Catalog search and package info: pure formatting over a parsed catalog and
+// the claims ledger beside it, so the commands only do the fetching.
+
+import { Catalog } from "./catalog.tdm";
+
+export fn matches(name: string, term: string): boolean {
+  if (term.length === 0) { return true; }
+  return name.toLowerCase().indexOf(term.toLowerCase()) >= 0;
+}
+
+// Every package name in the catalog matching `term`, once each, sorted.
+export fn names(cat: Catalog, term: string): string[] {
+  const out: string[] = [];
+  for (const e of cat.entries) {
+    if (!matches(e.name, term)) { continue; }
+    let known = false;
+    for (const n of out) { if (n === e.name) { known = true; break; } }
+    if (!known) { out.push(e.name); }
+  }
+  out.sort();
+  return out;
+}
