@@ -2491,6 +2491,160 @@ fi
 
 rm -rf "$work/outdated-store"
 
+# --------------------------------------------------------------------- init
+
+mkdir -p "$work/initroot"
+out=$(cd "$work/initroot" && "$loki" init demo 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'created demo in ' \
+   && printf '%s' "$out" | grep -q 'next: cd .*demo && loki build' \
+   && [ -f "$work/initroot/demo/package.tdm" ] && [ -f "$work/initroot/demo/loki.toon" ] \
+   && [ -f "$work/initroot/demo/src/main.tdm" ] && [ -f "$work/initroot/demo/.gitignore" ] \
+   && grep -q '^name = "demo"$' "$work/initroot/demo/package.tdm" \
+   && grep -q '^entry: src/main.tdm$' "$work/initroot/demo/loki.toon" \
+   && grep -q 'kind: binary' "$work/initroot/demo/loki.toon" \
+   && grep -q '^build/$' "$work/initroot/demo/.gitignore" \
+   && grep -q '^\.loki/$' "$work/initroot/demo/.gitignore"; then
+  ok "init scaffolds a binary package in a named directory"
+else
+  bad "init demo gave status $status" "$out"
+fi
+
+out=$(cd "$work/initroot/demo" && "$loki" fmt --check 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki.toon is formatted'; then
+  ok "init writes a canonical loki.toon"
+else
+  bad "init manifest was not canonical (status $status)" "$out"
+fi
+
+out=$(cd "$work/initroot/demo" && "$loki" run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'hello from demo'; then
+  ok "the scaffolded binary builds and runs"
+else
+  bad "scaffolded binary run gave status $status" "$out"
+fi
+
+mkdir -p "$work/inithere"
+out=$(cd "$work/inithere" && "$loki" init 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'created inithere in ' \
+   && printf '%s' "$out" | grep -q 'next: loki build' \
+   && grep -q '^name = "inithere"$' "$work/inithere/package.tdm" \
+   && [ -f "$work/inithere/src/main.tdm" ]; then
+  ok "init with no name uses the current directory's name"
+else
+  bad "init in the current directory gave status $status" "$out"
+fi
+
+mkdir -p "$work/initlib"
+out=$(cd "$work/initlib" && "$loki" init --lib mylib 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/initlib/mylib/src/lib.tdm" ] \
+   && grep -q '^entry: src/lib.tdm$' "$work/initlib/mylib/loki.toon" \
+   && grep -q 'kind: library' "$work/initlib/mylib/loki.toon" \
+   && ! grep -q 'roots' "$work/initlib/mylib/loki.toon" \
+   && grep -q 'export fn hello' "$work/initlib/mylib/src/lib.tdm"; then
+  ok "init --lib scaffolds a library package"
+else
+  bad "init --lib gave status $status" "$out"
+fi
+out=$(cd "$work/initlib/mylib" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "the scaffolded library typechecks"
+else
+  bad "scaffolded library build gave status $status" "$out"
+fi
+
+mkdir -p "$work/initpath"
+out=$(cd "$work/initpath" && "$loki" init nested/pkg 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/initpath/nested/pkg/package.tdm" ] \
+   && grep -q '^name = "pkg"$' "$work/initpath/nested/pkg/package.tdm" \
+   && printf '%s' "$out" | grep -q 'next: cd .*nested/pkg && loki build'; then
+  ok "init accepts an explicit path and names the package after its directory"
+else
+  bad "init nested/pkg gave status $status" "$out"
+fi
+
+cp "$work/initroot/demo/package.tdm" "$work/initroot/demo.package.before"
+out=$(cd "$work/initroot" && "$loki" init demo 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'package.tdm already exists; refusing to overwrite' \
+   && cmp -s "$work/initroot/demo/package.tdm" "$work/initroot/demo.package.before"; then
+  ok "init refuses to overwrite an existing package.tdm"
+else
+  bad "init over an existing package gave status $status" "$out"
+fi
+
+mkdir -p "$work/initonlytoon"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/initonlytoon/loki.toon"
+out=$(cd "$work/initonlytoon" && "$loki" init 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.toon already exists; refusing to overwrite'; then
+  ok "init refuses to overwrite an existing loki.toon"
+else
+  bad "init over an existing loki.toon gave status $status" "$out"
+fi
+
+mkdir -p "$work/initonlysrc/src"
+printf 'println("keep");\n' > "$work/initonlysrc/src/main.tdm"
+out=$(cd "$work/initonlysrc" && "$loki" init 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'src/main.tdm already exists; refusing to overwrite'; then
+  ok "init refuses to overwrite an existing source file"
+else
+  bad "init over an existing source gave status $status" "$out"
+fi
+
+mkdir -p "$work/initbad"
+out=$(cd "$work/initbad" && "$loki" init "bad name" 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "not a package name"; then
+  ok "init refuses a name that cannot be a package name"
+else
+  bad "init with a bad name gave status $status" "$out"
+fi
+
+mkdir -p "$work/initfile"
+printf 'not a directory\n' > "$work/initfile/target"
+out=$(cd "$work/initfile" && "$loki" init target 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'is not a directory'; then
+  ok "init refuses a target that is a file"
+else
+  bad "init on a file target gave status $status" "$out"
+fi
+
+mkdir -p "$work/initignore"
+printf 'custom\n' > "$work/initignore/.gitignore"
+out=$(cd "$work/initignore" && "$loki" init 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$(cat "$work/initignore/.gitignore")" = "custom" ]; then
+  ok "init leaves an existing .gitignore alone"
+else
+  bad "init with an existing .gitignore gave status $status" "$out"
+fi
+
+mkdir -p "$work/initnocompiler"
+out=$(cd "$work/initnocompiler" && TANDEM=/nonexistent/tandem "$loki" init nocompiler 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/initnocompiler/nocompiler/package.tdm" ]; then
+  ok "init does not need a compiler"
+else
+  bad "init with no compiler gave status $status" "$out"
+fi
+
+out=$(cd "$work/initroot" && "$loki" --dir "$work/initroot" init demo 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'already exists'; then
+  ok "init honours --dir and refuses an existing package there"
+else
+  bad "init with --dir gave status $status" "$out"
+fi
+
 # --------------------------------------------------------------------- tree
 
 out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
