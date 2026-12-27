@@ -6,6 +6,7 @@ import * as mf from "../src/manifest.tdm";
 import * as lock from "../src/lock.tdm";
 import * as u from "../src/util.tdm";
 import * as catalog from "../src/catalog.tdm";
+import * as search from "../src/search.tdm";
 import * as store from "../src/store.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -254,6 +255,32 @@ let malformed = "";
 try { catalog.parse("ansi 0.1.0 https://x/a.tgz\n", "index.tdm"); } catch (e) { malformed = String(e); }
 assert(contains(malformed, "index.tdm:1:") && contains(malformed, "expected"), malformed);
 
+// --- catalog search and info ----------------------------------------------
+
+assert(search.matches("ansi", "an"));
+assert(search.matches("ansi", "AN"));
+assert(search.matches("ansi", ""));
+assert(!search.matches("ansi", "zz"));
+assert(search.names(cat, "an").length === 1 && search.names(cat, "an")[0] === "ansi");
+assert(search.names(cat, "").length === 2 && search.names(cat, "")[0] === "ansi");
+assert(search.claimsUrl("https://x/index.tdm") === "https://x/claims.tdm");
+assert(search.claimsUrl("index.tdm") === "claims.tdm");
+const searchOut = search.searchLines(cat, "ansi octocat/ansi\n", "an");
+assert(searchOut.length === 1 && searchOut[0] === "ansi 1.0.0 octocat/ansi", searchOut[0]);
+const unclaimed = search.searchLines(cat, "", "an");
+assert(unclaimed.length === 1 && unclaimed[0] === "ansi 1.0.0 -", unclaimed[0]);
+assert(search.searchLines(cat, "", "zz").length === 0);
+const infoOut = search.infoLines(cat, "ansi octocat/ansi\n", "ansi");
+assert(infoOut.length === 7, "name, claim, latest, versions header and three versions");
+assert(infoOut[0] === "name    ansi");
+assert(infoOut[1] === "claim   octocat/ansi");
+assert(infoOut[2] === "latest  1.0.0");
+assert(infoOut[4].indexOf("  0.1.0  ") >= 0 && infoOut[4].indexOf("*") < 0);
+assert(infoOut[6].indexOf("* 1.0.0") >= 0, infoOut[6]);
+const infoUnclaimed = search.infoLines(cat, "", "ansi");
+assert(infoUnclaimed[1] === "claim   (unclaimed)");
+assert(search.infoLines(cat, "", "nope").length === 0);
+
 // --- the Tandem version manager -------------------------------------------
 
 assert(tc.normalizeVersion("v4.13.0") === "4.13.0");
@@ -311,4 +338,4 @@ try { store.put(storeRoot, storeKey, storeSrc, "not-a-tree"); } catch (e) { badS
 assert(contains(badStoreTree, "is not a tree digest"), badStoreTree);
 fs.rm(storeRoot, { recursive: true, force: true });
 
-println("data: " + String(92) + " assertions ok");
+println("data: " + String(111) + " assertions ok");
