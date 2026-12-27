@@ -333,8 +333,12 @@ fn install(versionArg: string): number {
     if (ex.code !== 0) {
       throw new Error("could not unpack tandem " + version + ": " + ex.err.trim());
     }
-    if (!fs.exists(u.join(staging, "runtime"))) {
+    const runtimeDir = u.join(staging, "runtime");
+    if (!fs.exists(runtimeDir)) {
       throw new Error("the tandem " + version + " archive holds no runtime/ directory; it cannot run without it");
+    }
+    if (!fs.stat(runtimeDir).isDirectory) {
+      throw new Error("the tandem " + version + " archive's runtime is not a directory");
     }
     let real = u.join(staging, "tandem");
     const nested = u.join(staging, "bin/tandem");
@@ -344,6 +348,9 @@ fn install(versionArg: string): number {
     }
     if (!fs.exists(real)) {
       throw new Error("the tandem " + version + " archive holds no tandem binary");
+    }
+    if (!fs.stat(real).isFile) {
+      throw new Error("the tandem " + version + " archive's tandem binary is not a regular file");
     }
     fs.chmod(real, 493);
     fs.mkdir(u.join(staging, "bin"), { recursive: true });
