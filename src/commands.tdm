@@ -1155,6 +1155,7 @@ export fn install(ctx: Ctx): f64 {
       throw new Error(offline.lockStale(problem));
     }
     registry.requireStore(previous);
+    resetInstalledLinks(ctx, previous);
     const installed = ctx;
     installed.locked = previous;
     withBins(installed, "install");
@@ -1171,6 +1172,7 @@ export fn install(ctx: Ctx): f64 {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
     registry.installLocked(ctx.root, previous);
+    resetInstalledLinks(ctx, previous);
     const installed = ctx;
     installed.locked = previous;
     withBins(installed, "install");
