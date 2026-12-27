@@ -74,6 +74,7 @@ fn usage(): void {
   u.line("  --check           with fmt: exit 1 when loki.toon is not canonical; write nothing");
   u.line("  --stdout          with fmt: print the canonical loki.toon; write nothing");
   u.line("  --strict          with audit: treat warnings as failures");
+  u.line("  --all             with outdated: list current packages too");
   u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
   u.line("  --global          install globally into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("                    (--use-experimental-global-install is the old spelling of --global)");
@@ -104,6 +105,7 @@ fn defaults(): cmd.Options {
     check: false,
     stdout: false,
     strict: false,
+    all: false,
     rest: [],
     words: [],
   };
@@ -148,6 +150,7 @@ async fn main(): f64 {
     if (word === "--check") { opts.check = true; continue; }
     if (word === "--stdout") { opts.stdout = true; continue; }
     if (word === "--strict") { opts.strict = true; continue; }
+    if (word === "--all") { opts.all = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
     if (word === "--global" || word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {

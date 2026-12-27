@@ -42,6 +42,7 @@ export interface Options {
   check: boolean;   // `fmt --check`: exit 1 when the file is not canonical
   stdout: boolean;  // `fmt --stdout`: print the canonical bytes, write nothing
   strict: boolean;  // `audit --strict`: treat warnings as failures
+  all: boolean;     // `outdated --all`: list current packages too
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -480,7 +481,7 @@ export fn outdatedCmd(opts: Options): f64 {
   let cat = catalog.parse("", "");
   if (current.packages.length > 0) { cat = catalog.load(registry.catalogUrl(root)); }
   const items = outdated.rows(root, current, cat);
-  for (const line of outdated.lines(items, false)) { u.line(line); }
+  for (const line of outdated.lines(items, opts.all)) { u.line(line); }
   u.line(outdated.summary(items));
   if (outdated.outdatedCount(items) + outdated.missingCount(items) > 0) { return 1; }
   return 0;
