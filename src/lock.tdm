@@ -293,6 +293,12 @@ export fn resolve(m: Manifest, previous: Lock, catalog: string): Lock {
     let entry = lockedItem;
     const stored = u.storeEntry(lockedItem.sha256);
     if (mf.exists(stored)) {
+      const got = treeDigest(stored);
+      if (got !== lockedItem.tree) {
+        throw new Error("store entry " + stored + " for " + lockedItem.name + " " + lockedItem.version
+          + " does not match the lock: expected " + lockedItem.tree + ", got " + got
+          + " — loki will not build from it; run `loki install` to replace it");
+      }
       const dep = mf.load(stored);
       entry = withBins(lockedItem, dep.bins, dep.links);
     }

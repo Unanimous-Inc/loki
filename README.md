@@ -35,7 +35,7 @@ Dependency commands read and write the lockfile: `install`, `add <path>`,
 and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
 transitive, path and orphan entries. `loki search` and `loki info` read the
-catalog and its claims ledger; `loki store` shows the shared package cache and
+catalog and its claims ledger; `loki store` shows the shared package store and
 `loki store clean` empties it; `loki doctor` checks the compiler, store,
 package, path dependencies, lock, locked store trees, links, modules and
 catalog and exits non-zero when any check fails; `loki lint` checks
@@ -119,7 +119,7 @@ scripts[1]:
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
 | `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
-| `bin` | no | `string[]` | artefacts `loki install` copies to `$PREFIX/apps/<name>/` and links into `$PREFIX/bin/` |
+| `bin` | no | `string[]` | artefacts `loki install` copies to `<project>/.loki/apps/<name>/` (or `$LOKI_PREFIX/apps/<name>/` with `--global`) and links into its `bin/` |
 | `links` | no | `string[]` | bare extra names that point at the first `bin` |
 
 `bin` entries are package-relative paths to built artefacts; each `links` name
@@ -312,6 +312,9 @@ machine:
                              digest of the tarball that produced it
 ```
 
+`$LOKI_STORE` overrides that location; otherwise it is `$LOKI_HOME/store`, with
+`$LOKI_HOME` defaulting to `~/.loki`.
+
 Two projects that use the same package version resolve the same directory; the
 package is stored once. A project's tree carries only its manifest and its
 lockfile (and loki's own generated `.loki/` and `build/`) — there is no
@@ -324,7 +327,9 @@ compiler child with `LOKI_PREFIX=<project>/.loki`. The compiler already
 resolves `import … from "<name>"` through `$LOKI_PREFIX/lib/<name>/package.tdm`
 and follows its `entry`; the project's sources are never duplicated. The tree
 digest is always computed over the store entry, so verification works straight
-through the link.
+through the link. A pre-existing `vendor/<name>` directory is still readable by
+the compiler and by the bare-`deps` resolver for older projects, but loki never
+writes one.
 
 A package is either **local** (project only: its shim and any `bin` links live
 under `<project>/.loki/`, and the project's `loki.lock` is the only place that
@@ -356,6 +361,19 @@ what a bare import resolves to, and `verify` fails when an installed entry or
 link is missing or points somewhere else. `loki remove` takes the shim and
 every link back out, leaving no dangling name on `PATH`; the store entry stays
 because another project may be using it.
+
+```
+$ loki store
+store /home/you/.loki/store
+9f2c… a71b… ok
+
+$ loki store clean
+     Removed 1 store entry(ies) from /home/you/.loki/store
+```
+
+`loki store` lists each entry's sha256, tree digest and whether it still
+verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
+temporary download or staging directory.
 
 ## The catalog and the registry
 
@@ -456,9 +474,9 @@ all of them pass:
    is not a regular file or a directory is refused.
 4. **Unpack to staging** — the tarball is unpacked into
    `store/.unpack-<sha256>/`, never straight into the final directory.
-5. **Manifest required** — a top-level `package.tdm` or `loki.toon` must exist
-   (a package has both; `package.tdm` must be readable and name a `loki.toon`
-   that is present).
+5. **Manifest required** — a top-level `package.tdm` must exist (a legacy
+   tarball carries its install information inline; a split package carries
+   `loki.toon` beside it).
 6. **Tree digest** — the unpacked tree is hashed in path order and compared
    with the lock's `tree` when there is one. If the store entry already
    existed and no longer matches, it is removed and fetched again; if the fresh
@@ -471,7 +489,7 @@ all of them pass:
 `loki.lock`. A store entry that fails verification is never built from: the
 command refuses with a sentence naming the entry, the expected digest and the
 one it got, and says to run `loki install`, which replaces the entry through
-the same six checks above.
+the same seven checks above.
 
 **What is covered:** integrity against the catalog's sha256 and the lock's tree
 digest, path runaway, links in the tarball, oversized downloads, a missing
@@ -484,32 +502,6 @@ not detected here. `loki publish` checks name ownership through GitHub, but
 that is an authorisation rule, not a signature over the bytes at install time.
 
 
-
-## Content-addressed store
-
-Every verified unpack lives in the shared store keyed by the tarball's sha256,
-under `$LOKI_STORE` (default `$LOKI_HOME/store`, or `~/.loki/store`). The store
-holds the unpacked tree and a `<sha256>.tree` sidecar with its tree digest.
-Before a package is downloaded, loki looks for a store entry whose tree still
-hashes to the recorded digest and, when the lock names an expected tree, to that
-digest too; a match is used with no network call, and a corrupt entry is
-removed and fetched again. A fresh unpack is added to the store after its
-checksum and tree digest pass, so a package is downloaded and unpacked once
-across every project on the machine. A failed store write never fails an
-install: the store is a cache.
-
-```
-$ loki store
-store /home/you/.loki/store
-9f2c… a71b… ok
-
-$ loki store clean
-     Removed 1 store entry(ies) from /home/you/.loki/store
-```
-
-`loki store` lists each entry's sha256, tree digest and whether it still
-verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
-temporary staging directories.
 
 ## Searching the catalog
 

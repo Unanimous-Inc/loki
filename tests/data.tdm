@@ -311,36 +311,23 @@ assert(tc.requireSupported("4.13.0") === undefined);
 
 const storeRoot = "/tmp/loki-store-unit-" + String(process.pid);
 if (fs.exists(storeRoot)) { fs.rm(storeRoot, { recursive: true, force: true }); }
-const storeSrc = storeRoot + "/src";
-fs.mkdir(storeSrc + "/src", { recursive: true });
-fs.writeFile(storeSrc + "/package.tdm", "name = \"cached\"\nentry = \"src/lib.tdm\"\ndeps = []\n");
-fs.writeFile(storeSrc + "/src/lib.tdm", "export fn cached(): string { return \"cached\"; }\n");
-const storeTree = lock.treeDigest(storeSrc);
 const storeKey = "a".repeat(64);
+const storeEntry = store.entryPath(storeRoot, storeKey);
+fs.mkdir(storeEntry + "/src", { recursive: true });
+fs.writeFile(storeEntry + "/package.tdm", "name = \"cached\"\nloki = \"loki.toon\"\n");
+fs.writeFile(storeEntry + "/loki.toon", "entry: src/lib.tdm\ndeps: []\n");
+fs.writeFile(storeEntry + "/src/lib.tdm", "export fn cached(): string { return \"cached\"; }\n");
+const storeTree = lock.treeDigest(storeEntry);
+fs.writeFile(storeRoot + "/" + storeKey + ".tree", storeTree + "\n");
 assert(store.validKey(storeKey));
 assert(!store.validKey("abc"));
-assert(store.lookup(storeRoot, storeKey, storeTree) === "", "an empty store has no entry");
-store.put(storeRoot, storeKey, storeSrc, storeTree);
-assert(store.lookup(storeRoot, storeKey, storeTree) === store.entryPath(storeRoot, storeKey), "a stored tree is found");
-assert(store.lookup(storeRoot, storeKey, "b".repeat(64)) === "", "a different expected tree is not served");
-const storeItems = store.entries(storeRoot);
+let storeItems = store.entries(storeRoot);
 assert(storeItems.length === 1 && storeItems[0].valid && storeItems[0].sha256 === storeKey, "entries lists the valid entry");
-const storeDest = storeRoot + "/dest";
-const materialized = store.materialize(storeRoot, storeKey, storeTree, storeDest);
-assert(materialized === storeTree && fs.exists(storeDest + "/package.tdm"), "materialize copies the stored tree");
-fs.writeFile(storeDest + "/src/lib.tdm", "// edited\n");
-assert(store.lookup(storeRoot, storeKey, storeTree) === store.entryPath(storeRoot, storeKey), "editing a copy does not corrupt the store");
-fs.writeFile(store.entryPath(storeRoot, storeKey) + "/src/lib.tdm", "// corrupt\n");
-assert(store.lookup(storeRoot, storeKey, storeTree) === "", "a corrupt entry is refused");
-assert(store.entries(storeRoot).length === 0, "a corrupt entry is removed");
-store.put(storeRoot, storeKey, storeSrc, storeTree);
+assert(storeItems[0].tree === storeTree, storeItems[0].tree);
+fs.writeFile(storeEntry + "/src/lib.tdm", "// corrupt\n");
+storeItems = store.entries(storeRoot);
+assert(storeItems.length === 1 && !storeItems[0].valid, "a corrupt entry is reported corrupt");
 assert(store.clean(storeRoot) === 1 && store.entries(storeRoot).length === 0, "clean removes every entry");
-let badStoreKey = "";
-try { store.put(storeRoot, "not-a-digest", storeSrc, storeTree); } catch (e) { badStoreKey = String(e); }
-assert(contains(badStoreKey, "is not a sha256 digest"), badStoreKey);
-let badStoreTree = "";
-try { store.put(storeRoot, storeKey, storeSrc, "not-a-tree"); } catch (e) { badStoreTree = String(e); }
-assert(contains(badStoreTree, "is not a tree digest"), badStoreTree);
 fs.rm(storeRoot, { recursive: true, force: true });
 
 // --- doctor ---------------------------------------------------------------

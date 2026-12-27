@@ -357,8 +357,8 @@ export fn list(ctx: Ctx): f64 {
   }
   for (const p of ctx.locked.packages) {
     let entry = "";
-    const stored = st.entryDir(p.sha256);
-    if (fs.exists(u.join(stored, "package.tdm"))) {
+    if (st.check(p.name, p.version, p.sha256, p.tree).length === 0) {
+      const stored = st.entryDir(p.sha256);
       try { entry = mf.load(stored).entry; } catch (e) { entry = ""; }
     }
     lines.push(p.name + " " + p.version + " " + p.url + (entry.length > 0 ? "  entry " + entry : ""));
