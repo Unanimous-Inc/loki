@@ -47,7 +47,8 @@ fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTre
   let storeRoot = "";
   try { storeRoot = store.root(); } catch (e) { storeRoot = ""; }
   if (storeRoot.length > 0) {
-    const cached = store.materialize(storeRoot, want, expectedTree, staging);
+    let cached = "";
+    try { cached = store.materialize(storeRoot, want, expectedTree, staging); } catch (e) { cached = ""; }
     if (cached.length > 0) {
       return { name: name, dir: staging, tree: cached };
     }
@@ -69,6 +70,7 @@ fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTre
       + got + " — nothing was written to vendor/" + name);
   }
   const tarPath = u.join(vendor, ".download-" + name + ".tar.gz");
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
   fs.writeFile(tarPath, body);
   let tree = "";
   try {
