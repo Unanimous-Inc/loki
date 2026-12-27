@@ -406,6 +406,18 @@ cycleLock.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb",
 const cycleLines = tree.lines(manifestFor([mf.req("a", "0.1.0")], "", []), cycleLock);
 assert(cycleLines[3] === "      a 0.1.0  transitive (cycle)", cycleLines[3]);
 
+const missingLines = tree.lines(manifestFor([mf.req("missing", "0.1.0")], "", []), lock.empty(""));
+assert(missingLines[1] === "  missing 0.1.0  direct (not locked)", missingLines[1]);
+
+const pathOnly = mf.withDepsList(manifestFor([], "", []), ["../geometry"], ["examples/workspace/geometry"]);
+const pathLines = tree.lines(pathOnly, lock.empty(""));
+assert(pathLines[1] === "  geometry  path ../geometry (not locked)", pathLines[1]);
+
+const orphanPathLock = lock.empty("");
+orphanPathLock.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
+const orphanPathLines = tree.lines(manifestFor([], "", []), orphanPathLock);
+assert(orphanPathLines[1] === "orphan" && orphanPathLines[2] === "  geometry  path ../geometry  orphan", orphanPathLines[2]);
+
 // --- lint -----------------------------------------------------------------
 
 const lintFindings = [lint.finding("error", 3, "unknown key 'x'"), lint.finding("warning", 7, "no source")];
@@ -417,4 +429,4 @@ assert(lint.summary(lintFindings, "package.tdm") === "lint: 1 error(s), 1 warnin
 assert(lint.summary([], "package.tdm") === "lint: package.tdm is clean");
 assert(lint.lines([lint.finding("error", 0, "no package.tdm in /x")], "package.tdm")[0] === "package.tdm: error: no package.tdm in /x");
 
-println("data: " + String(138) + " assertions ok");
+println("data: " + String(141) + " assertions ok");
