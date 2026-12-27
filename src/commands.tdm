@@ -17,6 +17,7 @@ import * as lint from "./lint.tdm";
 import * as fmt from "./fmt.tdm";
 import * as audit from "./audit.tdm";
 import * as outdated from "./outdated.tdm";
+import * as init from "./init.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -44,6 +45,7 @@ export interface Options {
   strict: boolean;  // `audit --strict`: treat warnings as failures
   all: boolean;     // `outdated --all`: list current packages too
   json: boolean;    // `outdated --json`: print the rows as a JSON array
+  lib: boolean;     // `init --lib`: create a library package instead of a binary
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -474,6 +476,36 @@ export fn lintCmd(opts: Options): f64 {
 // tandem raises as a panic, crosses an await and becomes catchable here.
 async fn catalogForOutdated(url: string): catalog.Catalog {
   return catalog.load(url);
+}
+
+// `loki init`: scaffold a package in the current directory or in a named
+// directory. It writes only the files a new package starts with and never
+// needs a compiler.
+export fn initCmd(opts: Options): f64 {
+  let target = opts.dir;
+  let name = "";
+  if (opts.words.length > 0) {
+    const arg = opts.words[0];
+    if (arg.indexOf("/") >= 0 || arg === "." || arg === "..") {
+      target = u.abs(arg, opts.dir);
+      name = u.base(target);
+    } else {
+      name = arg;
+      target = u.join(opts.dir, arg);
+    }
+  } else {
+    name = u.base(opts.dir);
+  }
+  if (name.length === 0 || name === "." || name === "/") {
+    throw new Error("loki init: cannot derive a package name from " + opts.dir + "; pass a name");
+  }
+  const p = init.plan(target, name, opts.lib ? "library" : "binary");
+  fs.mkdir(u.join(target, "src"), { recursive: true });
+  fs.writeFile(u.join(target, "package.tdm"), p.packageTdm);
+  fs.writeFile(u.join(target, "loki.toon"), p.lokiToon);
+  fs.writeFile(u.join(target, p.sourceFile), p.sourceText);
+  u.eline("     created " + name + " in " + target);
+  return 0;
 }
 
 // `loki outdated`: compare every locked package with the catalog's latest

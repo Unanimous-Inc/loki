@@ -26,6 +26,7 @@ fn usage(): void {
   u.line("  bench            build and run every benchmark target");
   u.line("  check            typecheck every source without linking");
   u.line("  clean            remove this package's build directory");
+  u.line("  init [name]      create a package here or in <name> (--lib for a library)");
   u.line("  script [name]    run a named script from loki.toon (no name lists them)");
   u.line("");
   u.line("Dependencies");
@@ -76,6 +77,7 @@ fn usage(): void {
   u.line("  --strict          with audit: treat warnings as failures");
   u.line("  --all             with outdated: list current packages too");
   u.line("  --json            with outdated: print the rows as a JSON array");
+  u.line("  --lib             with init: create a library package instead of a binary");
   u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
   u.line("  --global          install globally into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("                    (--use-experimental-global-install is the old spelling of --global)");
@@ -108,6 +110,7 @@ fn defaults(): cmd.Options {
     strict: false,
     all: false,
     json: false,
+    lib: false,
     rest: [],
     words: [],
   };
@@ -154,6 +157,7 @@ async fn main(): f64 {
     if (word === "--strict") { opts.strict = true; continue; }
     if (word === "--all") { opts.all = true; continue; }
     if (word === "--json") { opts.json = true; continue; }
+    if (word === "--lib") { opts.lib = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
     if (word === "--global" || word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
@@ -198,6 +202,7 @@ async fn main(): f64 {
   if (command === "fmt") { return cmd.fmtCmd(opts); }
   if (command === "audit") { return cmd.auditCmd(opts); }
   if (command === "outdated") { return await cmd.outdatedCmd(opts); }
+  if (command === "init") { return cmd.initCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
