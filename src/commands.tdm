@@ -1100,6 +1100,27 @@ fn doctorModules(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
   }
 }
 
+// The catalog fetch runs in an async helper so a connection failure, which
+// tandem raises as a panic, crosses an await and becomes catchable here.
+async fn catalogDetail(url: string): string {
+  const cat = catalog.load(url);
+  return String(cat.entries.length) + " entries at " + cat.source;
+}
+
+async fn doctorCatalog(root: Manifest, checks: doc.Check[]): number {
+  if (root.requires.length === 0 && root.catalog.length === 0) {
+    checks.push(doc.check("catalog", true, "no registry requirements"));
+    return 0;
+  }
+  try {
+    const detail = await catalogDetail(registry.catalogUrl(root));
+    checks.push(doc.check("catalog", true, detail));
+  } catch (e) {
+    checks.push(doc.check("catalog", false, doc.reason(e)));
+  }
+  return 0;
+}
+
 async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): number {
   const depManifests: Manifest[] = [];
   const depProblems: string[] = [];
@@ -1148,6 +1169,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): numb
   const ctx: Ctx = { root: root, locked: current, opts: opts };
   doctorLinks(ctx, depManifests, checks);
   doctorModules(ctx, depManifests, checks);
+  await doctorCatalog(root, checks);
   return 0;
 }
 
