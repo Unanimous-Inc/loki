@@ -706,7 +706,25 @@ else
   bad "checksum mismatch on update gave status $status" "$out"
 fi
 
-( cd "$work/rolling" && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+( cd "$work/rolling" && printf 'abc  loki-%s.tar.gz\n' "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && cmp -s "$work/loki-copy" "$loki"; then
+  ok "loki update refuses a malformed SHA256SUMS digest"
+else
+  bad "malformed SHA256SUMS on update gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && ln -sf /etc/passwd package/leak && tar -czf "loki-$utarget.tar.gz" -C package loki leak && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'not a regular file or directory' && cmp -s "$work/loki-copy" "$loki"; then
+  ok "loki update refuses an archive holding a symlink and leaves the binary alone"
+else
+  bad "symlink archive on update gave status $status" "$out"
+fi
+rm -f "$work/rolling/package/leak"
+( cd "$work/rolling" && tar -czf "loki-$utarget.tar.gz" -C package loki && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-copy" "$loki"; then
