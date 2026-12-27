@@ -755,21 +755,36 @@ real_tandem=$(command -v tandem)
 
 mkfake() {
   v=$1
+  mode=${2:-good}
   dir="$work/repo/tandems/$v"
   mkdir -p "$dir/bin" "$dir/runtime"
-  if [ "$v" = "4.13.0" ]; then
+  if [ "$mode" = "wrong" ]; then
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem 4.12.0"; exit 0; fi\nexit 1\n' > "$dir/bin/tandem"
+  elif [ "$mode" = "symlink" ]; then
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nexit 1\n' "$v" > "$dir/bin/tandem"
+    ln -s /etc/passwd "$dir/runtime/leak"
+  elif [ "$mode" = "rtfile" ]; then
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nexit 1\n' "$v" > "$dir/bin/tandem"
+    rm -rf "$dir/runtime"
+    printf 'not a directory\n' > "$dir/runtime"
+  elif [ "$v" = "4.13.0" ]; then
     printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nprintf "%%s\\n" "$*" >> "%s"\nunset TANDEM_RUNTIME\nexec "%s" "$@"\n' "$v" "$work/tandem-4.13.0-used" "$real_tandem" > "$dir/bin/tandem"
   else
     printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\necho "tandem %s cannot build" >&2; exit 1\n' "$v" "$v" > "$dir/bin/tandem"
   fi
   chmod 755 "$dir/bin/tandem"
-  printf 'runtime for %s\n' "$v" > "$dir/runtime/README"
+  if [ -d "$dir/runtime" ]; then printf 'runtime for %s\n' "$v" > "$dir/runtime/README"; fi
   mkdir -p "$work/repo/tandem/v$v"
   ( cd "$work/repo/tandems" && tar -czf "$work/repo/tandem/v$v/tandem-$v-$ttarget.tar.gz" -C "$v" bin runtime )
   ( cd "$work/repo/tandem/v$v" && sha256sum "tandem-$v-$ttarget.tar.gz" > SHA256SUMS )
 }
 mkfake 4.13.0
 mkfake 4.11.0
+mkfake 4.14.0 wrong
+mkfake 4.15.0 symlink
+mkfake 4.16.0 rtfile
+mkfake 4.17.0
+( cd "$work/repo/tandem/v4.17.0" && printf 'abc  tandem-4.17.0-%s.tar.gz\n' "$ttarget" > SHA256SUMS )
 printf '{"tag_name":"v4.13.0"}\n' > "$work/repo/tandem/latest.json"
 
 out=$("$loki" tandem install 4.13.0 2>&1)
@@ -779,6 +794,52 @@ if [ "$status" -eq 0 ] && [ -x "$LOKI_HOME/tandem/4.13.0/bin/tandem" ] \
   ok "tandem install downloads, verifies and installs 4.13.0 with a launcher"
 else
   bad "tandem install 4.13.0 gave status $status" "$out"
+fi
+out=$("$loki" tandem install 4.14.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'did not answer `--version` with 4.14.0' && [ ! -d "$LOKI_HOME/tandem/4.14.0" ]; then
+  ok "tandem install refuses an archive whose binary reports another version"
+else
+  bad "wrong-version tandem install gave status $status" "$out"
+fi
+out=$("$loki" tandem install 4.15.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'not a regular file or directory' && [ ! -d "$LOKI_HOME/tandem/4.15.0" ]; then
+  ok "tandem install refuses an archive holding a symlink"
+else
+  bad "symlink tandem archive gave status $status" "$out"
+fi
+out=$("$loki" tandem install 4.16.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'runtime is not a directory' && [ ! -d "$LOKI_HOME/tandem/4.16.0" ]; then
+  ok "tandem install refuses an archive whose runtime is not a directory"
+else
+  bad "runtime-file tandem archive gave status $status" "$out"
+fi
+out=$("$loki" tandem install 4.17.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && [ ! -d "$LOKI_HOME/tandem/4.17.0" ]; then
+  ok "tandem install refuses a malformed SHA256SUMS digest"
+else
+  bad "malformed tandem SHA256SUMS gave status $status" "$out"
+fi
+rm -rf "$LOKI_HOME/tandem/4.13.0"
+mkdir -p "$LOKI_HOME/tandem/4.13.0"
+out=$("$loki" tandem install 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -x "$LOKI_HOME/tandem/4.13.0/bin/tandem" ] \
+   && "$LOKI_HOME/tandem/4.13.0/bin/tandem" --version | grep -q 'tandem 4.13.0'; then
+  ok "tandem install repairs an incomplete installation"
+else
+  bad "incomplete tandem install repair gave status $status" "$out"
+fi
+quoted_home="$work/loki 'home"
+out=$(LOKI_HOME="$quoted_home" "$loki" tandem install 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && "$quoted_home/tandem/4.13.0/bin/tandem" --version | grep -q 'tandem 4.13.0'; then
+  ok "the tandem launcher works from a LOKI_HOME with a space and a quote"
+else
+  bad "quoted LOKI_HOME install gave status $status" "$out"
 fi
 out=$("$loki" tandem install latest 2>&1)
 status=$?
@@ -819,6 +880,44 @@ if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished dev' \
   ok "a build uses the project-selected tandem from .tandem-version"
 else
   bad "build with the project-selected tandem gave status $status" "$out"
+fi
+rm -f .tandem-version
+mkdir -p src/sub
+out=$(cd src/sub && "$loki" tandem use 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$(cat .tandem-version 2>/dev/null)" = "4.13.0" ] && [ ! -e src/sub/.tandem-version ]; then
+  ok "tandem use from a subdirectory writes .tandem-version at the project root"
+else
+  bad "tandem use from a subdirectory gave status $status" "$out"
+fi
+out=$(TANDEM= "$loki" tandem current 2>&1)
+if printf '%s' "$out" | grep -q '4.13.0 (project'; then
+  ok "tandem current sees the project file written from a subdirectory"
+else
+  bad "tandem current after subdirectory use" "$out"
+fi
+rmdir src/sub 2>/dev/null || true
+mkdir -p "$work/nopkg"
+out=$(cd "$work/nopkg" && "$loki" tandem use 4.13.0 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$(cat "$work/nopkg/.tandem-version" 2>/dev/null)" = "4.13.0" ]; then
+  ok "tandem use outside a package writes .tandem-version in the current directory"
+else
+  bad "tandem use outside a package gave status $status" "$out"
+fi
+out=$(TANDEM=/nonexistent/tandem "$loki" tandem current 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'TANDEM=/nonexistent/tandem did not answer --version'; then
+  ok "tandem current names a TANDEM path that cannot be run"
+else
+  bad "tandem current with a missing TANDEM gave status $status" "$out"
+fi
+out=$(TANDEM=/nonexistent/tandem "$loki" build -j2 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'TANDEM=/nonexistent/tandem did not answer --version'; then
+  ok "build names a TANDEM path that cannot be run"
+else
+  bad "build with a missing TANDEM gave status $status" "$out"
 fi
 rm -f .tandem-version
 out=$("$loki" tandem use 4.11.0 2>&1)
