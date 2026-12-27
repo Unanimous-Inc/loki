@@ -119,7 +119,7 @@ scripts[1]:
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
 | `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
-| `bin` | no | `string[]` | artefacts `loki install` copies to `$PREFIX/apps/<name>/` and links into `$PREFIX/bin/` |
+| `bin` | no | `string[]` | artefacts `loki install` copies to `<project>/.loki/apps/<name>/` (or `$LOKI_PREFIX/apps/<name>/` with `--global`) and links into its `bin/` |
 | `links` | no | `string[]` | bare extra names that point at the first `bin` |
 
 `bin` entries are package-relative paths to built artefacts; each `links` name
@@ -327,7 +327,9 @@ compiler child with `LOKI_PREFIX=<project>/.loki`. The compiler already
 resolves `import … from "<name>"` through `$LOKI_PREFIX/lib/<name>/package.tdm`
 and follows its `entry`; the project's sources are never duplicated. The tree
 digest is always computed over the store entry, so verification works straight
-through the link.
+through the link. A pre-existing `vendor/<name>` directory is still readable by
+the compiler and by the bare-`deps` resolver for older projects, but loki never
+writes one.
 
 A package is either **local** (project only: its shim and any `bin` links live
 under `<project>/.loki/`, and the project's `loki.lock` is the only place that
