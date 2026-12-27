@@ -1,0 +1,100 @@
+// `loki lint`: check package.tdm for errors and publish hazards without
+// resolving, building or writing anything. Every finding carries the line it
+// came from, and the command reports all of them before exiting.
+
+import { V, Doc, field, strOf } from "./data.tdm";
+import * as data from "./data.tdm";
+import * as mf from "./manifest.tdm";
+import * as u from "./util.tdm";
+
+export interface Finding {
+  severity: string; // "error" | "warning"
+  line: number;     // 0 when the finding is about the file as a whole
+  message: string;
+}
+
+export fn finding(severity: string, line: number, message: string): Finding {
+  return { severity: severity, line: line, message: message };
+}
+
+export fn errors(items: Finding[]): number {
+  let n = 0;
+  for (const f of items) {
+    if (f.severity === "error") { n = n + 1; }
+  }
+  return n;
+}
+
+export fn warnings(items: Finding[]): number {
+  let n = 0;
+  for (const f of items) {
+    if (f.severity === "warning") { n = n + 1; }
+  }
+  return n;
+}
+
+export fn lines(items: Finding[], file: string): string[] {
+  const out: string[] = [];
+  for (const f of items) {
+    if (f.line > 0) {
+      out.push(file + ":" + String(f.line) + ": " + f.severity + ": " + f.message);
+    } else {
+      out.push(file + ": " + f.severity + ": " + f.message);
+    }
+  }
+  return out;
+}
+
+export fn summary(items: Finding[], file: string): string {
+  const e = errors(items);
+  const w = warnings(items);
+  if (e === 0 && w === 0) { return "lint: " + file + " is clean"; }
+  return "lint: " + String(e) + " error(s), " + String(w) + " warning(s) in " + file;
+}
+
+fn reason(e: any): string {
+  const text = String(e);
+  const nl = text.indexOf("\n");
+  const first = nl >= 0 ? text.slice(0, nl) : text;
+  if (first.indexOf("Error: ") === 0) { return first.slice(7); }
+  return first;
+}
+
+fn lineAt(text: string, offset: number): number {
+  let line = 1;
+  let i = 0;
+  while (i < offset && i < text.length) {
+    if (text[i] === "\n") { line = line + 1; }
+    i = i + 1;
+  }
+  return line;
+}
+
+fn knownKey(k: string): boolean {
+  if (k === "name" || k === "entry" || k === "deps" || k === "require") { return true; }
+  if (k === "compiler" || k === "catalog" || k === "source") { return true; }
+  if (k === "targets" || k === "scripts" || k === "profiles") { return true; }
+  if (k === "bin" || k === "links") { return true; }
+  return false;
+}
+
+fn safeName(n: string): boolean {
+  if (n.length === 0) { return false; }
+  for (let i = 0; i < n.length; i++) {
+    const c = n[i];
+    const live = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9");
+    if (!live && c !== "-" && c !== "_" && c !== ".") { return false; }
+  }
+  return true;
+}
+
+fn isUrl(s: string): boolean {
+  return u.startsWith(s, "http://") || u.startsWith(s, "https://");
+}
+
+fn seenName(seen: string[], name: string): boolean {
+  for (const s of seen) {
+    if (s === name) { return true; }
+  }
+  return false;
+}
