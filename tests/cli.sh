@@ -35,6 +35,18 @@ export LOKI_PREFIX
 LOKI_HOME="$work/loki-home"
 export LOKI_HOME
 
+# This CI's tandem may be a release before bare package resolution (#588/#665).
+# Probe the feature once so the bare-import cases skip with a sentence instead
+# of failing on an older compiler.
+bare_supported=0
+mkdir -p "$work/bareprobe/vendor/probe/src"
+printf 'name = "probe"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareprobe/vendor/probe/package.tdm"
+printf 'export fn ok(): string { return "ok"; }\n' > "$work/bareprobe/vendor/probe/src/lib.tdm"
+printf 'import { ok } from "probe";\nprintln(ok());\n' > "$work/bareprobe/main.tdm"
+if (cd "$work/bareprobe" && "$TANDEM" check main.tdm >/dev/null 2>&1); then
+  bare_supported=1
+fi
+
 # Every command checks the rolling release against its own build stamp. Serve a
 # build.txt that names this binary's build; the update cases change it.
 rolling_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -57,6 +69,11 @@ bad() {
   fails=$((fails + 1))
   printf 'FAIL %s\n' "$1"
   if [ -n "${2:-}" ]; then printf '     %s\n' "$2"; fi
+}
+
+skip() {
+  count=$((count + 1))
+  printf 'skip %s (%s)\n' "$1" "$2"
 }
 
 now_ms() { date +%s%3N; }
@@ -588,6 +605,39 @@ if [ $? -eq 0 ] && "$loki" verify >/dev/null 2>&1; then
   ok "install refetches a tree that no longer matches the lock"
 else
   bad "install did not repair the tampered tree" "$out"
+fi
+
+# A locked registry package is built through the graph: the project has no
+# path dependency, only a fetched vendor/hello the compiler resolves the bare
+# import against.
+mkdir -p "$work/regapp"
+printf 'name = "regapp"\nentry = "main.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.2.0" }]\ncatalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" \
+  > "$work/regapp/package.tdm"
+printf 'import { hi } from "hello";\nprintln(hi());\n' > "$work/regapp/main.tdm"
+out=$(cd "$work/regapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/regapp/vendor/hello/package.tdm" ]; then
+  ok "install fetches a locked registry package into vendor/"
+else
+  bad "install of regapp gave status $status" "$out"
+fi
+
+out=$(cd "$work/regapp" && "$loki" list 2>&1)
+if printf '%s' "$out" | grep -q 'hello 0.2.0 .* entry src/lib.tdm'; then
+  ok "list shows the entry a bare import of a locked package resolves to"
+else
+  bad "list of regapp did not name hello's entry" "$out"
+fi
+if [ "$bare_supported" -eq 1 ]; then
+  out=$(cd "$work/regapp" && "$loki" build 2>&1)
+  status=$?
+  if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+    ok "a locked registry package builds through the graph"
+  else
+    bad "build of regapp gave status $status" "$out"
+  fi
+else
+  skip "a locked registry package builds through the graph" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
 out=$("$loki" add bad 2>&1)
@@ -1300,6 +1350,28 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'declares no source'; the
   ok "publish refuses a manifest with no source"
 else
   bad "publish without source gave status $status" "$out"
+fi
+
+# ------------------------------------------------------------ bare deps entries
+
+# A bare `deps` entry names an installed package, resolved the way the compiler
+# resolves a bare import: vendor/<name> beside the package upward, or the loki
+# prefix. This project's dependency sits in its own vendor directory.
+mkdir -p "$work/bareapp/vendor/greeter/src"
+printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareapp/vendor/greeter/package.tdm"
+printf 'export fn hi(): string { return "hi"; }\n' > "$work/bareapp/vendor/greeter/src/lib.tdm"
+printf 'name = "bareapp"\nentry = "main.tdm"\ndeps = ["greeter"]\n' > "$work/bareapp/package.tdm"
+printf 'import { hi } from "greeter";\nprintln(hi());\n' > "$work/bareapp/main.tdm"
+if [ "$bare_supported" -eq 1 ]; then
+  out=$(cd "$work/bareapp" && "$loki" build 2>&1)
+  status=$?
+  if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+    ok "a bare deps entry resolves through the loader path"
+  else
+    bad "bare deps entry gave status $status" "$out"
+  fi
+else
+  skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
 

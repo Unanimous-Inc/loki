@@ -61,6 +61,10 @@ scripts = [
 ]
 ```
 
+A `deps` entry that is a bare name (`deps = ["redis"]`) is an installed package,
+resolved through the same search the compiler uses for a bare import: the loki
+prefix, then `vendor/<name>` and `<name>` from the package directory upward.
+
 ### Keys
 
 Every key loki reads, and nothing else — an unknown key is refused with its line
@@ -70,7 +74,7 @@ number:
 | --- | --- | --- | --- |
 | `name` | yes | string | the package name a bare import and the lock use |
 | `entry` | yes | string | the module `import … from "<name>"` resolves to; a manifest without one is refused by name |
-| `deps` | no | `string[]` | path dependencies, as written relative to the package |
+| `deps` | no | `string[]` | path dependencies (relative to the package) or bare installed package names |
 | `require` | no | `{ name, version }[]` | dependencies; `version` is an exact pinned version, or `rolling` |
 | `compiler` | no | string | the compiler version the package expects |
 | `catalog` | no | string | the catalog the lock records |
