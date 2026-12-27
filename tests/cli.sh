@@ -3884,6 +3884,21 @@ else
   bad "published package build gave status $status" "$out"
 fi
 
+zeroes=$(python3 -c 'print("0" * 64)')
+printf 'pub 0.2.0 http://127.0.0.1:%s/pub-0.2.0.tar.gz %s\n' "$port" "$zeroes" > "$work/repo/pubindex-bad.tdm"
+mkdir -p "$work/pubtamper/src"
+printf 'name = "pubtamper"\nloki = "loki.toon"\n' > "$work/pubtamper/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/pubindex-bad.tdm"\nrequire[1]{name,version}:\n  pub,0.2.0\n' "$port" > "$work/pubtamper/loki.toon"
+printf 'println("tamper");\n' > "$work/pubtamper/src/main.tdm"
+out=$(cd "$work/pubtamper" && LOKI_HOME="$work/pubtamper-home" "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' \
+   && [ ! -d "$work/pubtamper-home/store/$pubsha" ]; then
+  ok "a catalog line whose digest differs from the published tarball is refused before unpacking"
+else
+  bad "tampered published digest gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------ bare deps entries
 
 # A bare `deps` entry names an installed package, resolved the way the compiler
