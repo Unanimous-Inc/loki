@@ -635,6 +635,14 @@ fn lockHasPath(l: Lock, name: string): boolean {
   return false;
 }
 
+fn sameStrings(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) { return false; }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) { return false; }
+  }
+  return true;
+}
+
 fn removeInstalled(ctx: Ctx, pkg: string, bins: string[], links: string[]): void {
   const root = installRoot(ctx);
   uninstallOne(root.binRoot, pkg, bins, links);
@@ -680,6 +688,39 @@ fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
     let old = "";
     for (const q of previous.packages) { if (q.name === p.name) { old = q.version; } }
     if (old === p.version) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+}
+
+// Reinstalls bins and modules for packages whose version or bin lists moved,
+// drops links an older version installed, and removes packages that the
+// refreshed resolution no longer needs.
+fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
+  const root = installRoot(ctx);
+  for (const p of previous.packages) {
+    let found = false;
+    let nextVersion = "";
+    let nextBins: string[] = [];
+    let nextLinks: string[] = [];
+    for (const q of fresh.packages) {
+      if (q.name === p.name) { found = true; nextVersion = q.version; nextBins = q.bins; nextLinks = q.links; }
+    }
+    if (!found) {
+      removeInstalled(ctx, p.name, p.bins, p.links);
+      const vdir = u.join(ctx.root.dir, "vendor/" + p.name);
+      if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
+      continue;
+    }
+    if (nextVersion === p.version && sameStrings(p.bins, nextBins) && sameStrings(p.links, nextLinks)) { continue; }
+    uninstallOne(root.binRoot, p.name, p.bins, p.links);
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (nextBins.length > 0) { installOne(root.binRoot, p.name, dir, nextBins, nextLinks); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+  for (const p of fresh.packages) {
+    if (lockHasPackage(previous, p.name)) { continue; }
     const dir = u.join(ctx.root.dir, "vendor/" + p.name);
     if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
@@ -873,8 +914,10 @@ export fn remove(ctx: Ctx, name: string): number {
 }
 
 export fn update(ctx: Ctx): number {
-  const fresh = registry.resolve(ctx.root, ctx.locked, true);
+  const previous = ctx.locked;
+  const fresh = registry.resolve(ctx.root, previous, true);
   const written = lock.write(ctx.opts.dir, fresh);
+  refreshInstalled(ctx, previous, fresh);
   if (written) {
     u.eline("     Updated loki.lock: " + String(fresh.paths.length) + " path dependency(ies), "
       + String(fresh.packages.length) + " locked package(s)");
