@@ -10,6 +10,7 @@ import * as lock from "./lock.tdm";
 import * as registry from "./registry.tdm";
 import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
+import * as search from "./search.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -952,6 +953,50 @@ export fn store(words: string[]): number {
     const state = e.valid ? "ok" : "corrupt";
     u.line(e.sha256 + " " + (e.tree.length > 0 ? e.tree : "-") + " " + state);
   }
+  return 0;
+}
+
+fn catalogFor(dir: string): string {
+  if (mf.exists(dir)) { return registry.catalogUrl(mf.load(dir)); }
+  return registry.defaultCatalog();
+}
+
+fn claimsFor(catalogUrl: string): string {
+  const url = search.claimsUrl(catalogUrl);
+  if (url.length === 0) { return ""; }
+  let res: any = null;
+  try { res = http.get(url); } catch (e) { return ""; }
+  if (Number(res.status) !== 200) { return ""; }
+  return String(res.body);
+}
+
+export fn searchCmd(dir: string, words: string[]): number {
+  const term = words.length > 0 ? words[0] : "";
+  const url = catalogFor(dir);
+  const cat = catalog.load(url);
+  const claims = claimsFor(url);
+  const lines = search.searchLines(cat, claims, term);
+  if (lines.length === 0) {
+    u.line("no packages match '" + term + "' in " + cat.source);
+    return 0;
+  }
+  for (const line of lines) { u.line(line); }
+  return 0;
+}
+
+export fn infoCmd(dir: string, words: string[]): number {
+  if (words.length === 0) {
+    throw new Error("loki info needs a package name");
+  }
+  const name = words[0];
+  const url = catalogFor(dir);
+  const cat = catalog.load(url);
+  const claims = claimsFor(url);
+  const lines = search.infoLines(cat, claims, name);
+  if (lines.length === 0) {
+    throw new Error("loki info: " + name + " is not in " + cat.source);
+  }
+  for (const line of lines) { u.line(line); }
   return 0;
 }
 
