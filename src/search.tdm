@@ -3,6 +3,7 @@
 
 import { Catalog, Entry } from "./catalog.tdm";
 import * as catalog from "./catalog.tdm";
+import * as mf from "./manifest.tdm";
 import * as publish from "./publish.tdm";
 
 export fn matches(name: string, term: string): boolean {
@@ -42,6 +43,20 @@ export fn searchLines(cat: Catalog, claims: string, term: string): string[] {
   return out;
 }
 
+fn sortEntries(items: Entry[]): Entry[] {
+  const out = items.slice();
+  for (let i = 1; i < out.length; i++) {
+    const cur = out[i];
+    let j = i - 1;
+    while (j >= 0 && mf.compareVersions(out[j].version, cur.version) > 0) {
+      out[j + 1] = out[j];
+      j = j - 1;
+    }
+    out[j + 1] = cur;
+  }
+  return out;
+}
+
 // The info block for `name`: its claim, latest version, and every published
 // version with the latest marked `*`. Empty when the catalog has no such name.
 export fn infoLines(cat: Catalog, claims: string, name: string): string[] {
@@ -57,7 +72,7 @@ export fn infoLines(cat: Catalog, claims: string, name: string): string[] {
   out.push("claim   " + (claim.length > 0 ? claim : "(unclaimed)"));
   out.push("latest  " + latest.version);
   out.push("versions:");
-  for (const e of versions) {
+  for (const e of sortEntries(versions)) {
     const mark = e.version === latest.version ? "*" : " ";
     out.push("  " + mark + " " + e.version + "  " + e.url + "  " + e.sha256);
   }
