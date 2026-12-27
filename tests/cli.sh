@@ -1465,7 +1465,54 @@ else
   bad "the updated binary was not current (status $status)" "$out"
 fi
 
-# -------------------------------------------------- Tandem versions: the manager# -------------------------------------------------- Tandem versions: the manager
+# ----------------------------------------------------- rolling release: upgrade
+
+out=$("$loki" upgrade 4.12.0 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no version to pin'; then
+  ok "loki upgrade refuses a version: the release is rolling"
+else
+  bad "loki upgrade with a version gave status $status" "$out"
+fi
+
+cp "$loki" "$work/loki-upgrade"
+printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
+( cd "$work/rolling" && printf 'abc  loki-%s.tar.gz\n' "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade refuses a malformed SHA256SUMS digest and leaves the binary alone"
+else
+  bad "malformed SHA256SUMS on upgrade gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && printf '%064d  loki-%s.tar.gz\n' 0 "$utarget" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade refuses an archive whose sha256 does not match SHA256SUMS and leaves the binary alone"
+else
+  bad "checksum mismatch on upgrade gave status $status" "$out"
+fi
+
+( cd "$work/rolling" && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-upgrade" "$loki"; then
+  ok "loki upgrade verifies, smoke-tests and swaps in the latest binary"
+else
+  bad "loki upgrade gave status $status" "$out"
+fi
+printf '%s\n' "$build_id" > "$work/rolling/build.txt"
+out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki is current'; then
+  ok "loki upgrade reports when the binary is already current"
+else
+  bad "loki upgrade on a current binary gave status $status" "$out"
+fi
+
+# -------------------------------------------------- Tandem versions: the manager
 
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ttarget=linux-x86_64 ;;
