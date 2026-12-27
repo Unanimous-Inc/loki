@@ -474,9 +474,9 @@ all of them pass:
    is not a regular file or a directory is refused.
 4. **Unpack to staging** — the tarball is unpacked into
    `store/.unpack-<sha256>/`, never straight into the final directory.
-5. **Manifest required** — a top-level `package.tdm` or `loki.toon` must exist
-   (a package has both; `package.tdm` must be readable and name a `loki.toon`
-   that is present).
+5. **Manifest required** — a top-level `package.tdm` must exist (a legacy
+   tarball carries its install information inline; a split package carries
+   `loki.toon` beside it).
 6. **Tree digest** — the unpacked tree is hashed in path order and compared
    with the lock's `tree` when there is one. If the store entry already
    existed and no longer matches, it is removed and fetched again; if the fresh
@@ -489,7 +489,7 @@ all of them pass:
 `loki.lock`. A store entry that fails verification is never built from: the
 command refuses with a sentence naming the entry, the expected digest and the
 one it got, and says to run `loki install`, which replaces the entry through
-the same six checks above.
+the same seven checks above.
 
 **What is covered:** integrity against the catalog's sha256 and the lock's tree
 digest, path runaway, links in the tarball, oversized downloads, a missing
