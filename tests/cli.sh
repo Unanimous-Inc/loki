@@ -3845,6 +3845,38 @@ else
 fi
 
 
+
+# ------------------------------------------------------- publish, end to end
+
+# Publish a package, serve the exact tarball and catalog line it produced, and
+# install it into a clean store through the same fetch path a consumer uses.
+out=$(cd "$work/pub" && "$loki" publish 0.2.0 --dry-run 2>&1)
+status=$?
+pubtar=$(printf '%s\n' "$out" | sed -n 's/^ *tarball  //p' | head -1)
+pubsha=$(printf '%s\n' "$out" | sed -n 's/^ *sha256   //p' | head -1)
+if [ "$status" -eq 0 ] && [ -n "$pubtar" ] && [ -f "$pubtar" ] && [ -n "$pubsha" ] \
+   && [ "$(sha256sum "$pubtar" | cut -d' ' -f1)" = "$pubsha" ]; then
+  ok "publish builds a tarball whose sha256 it reports"
+else
+  bad "publish dry-run build gave status $status" "$out"
+fi
+cp "$pubtar" "$work/repo/pub-0.2.0.tar.gz"
+rm -rf "$(dirname "$pubtar")"
+printf 'pub 0.2.0 http://127.0.0.1:%s/pub-0.2.0.tar.gz %s\n' "$port" "$pubsha" > "$work/repo/pubindex.tdm"
+mkdir -p "$work/pubconsumer/src"
+printf 'name = "pubconsumer"\nloki = "loki.toon"\n' > "$work/pubconsumer/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/pubindex.tdm"\nrequire[1]{name,version}:\n  pub,0.2.0\n' "$port" > "$work/pubconsumer/loki.toon"
+printf 'import { pub } from "pub";\nprintln(pub());\n' > "$work/pubconsumer/src/main.tdm"
+out=$(cd "$work/pubconsumer" && LOKI_HOME="$work/pub-home" "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/pub-home/store/$pubsha/package.tdm" ] \
+   && [ -f "$work/pubconsumer/.loki/lib/pub/package.tdm" ] \
+   && [ ! -e "$work/pubconsumer/vendor" ]; then
+  ok "a published tarball installs into a clean store and link farm"
+else
+  bad "publish end-to-end install gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------ bare deps entries
 
 # A bare `deps` entry names an installed package, resolved the way the compiler
