@@ -691,6 +691,13 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'does not match the lock'
 else
   bad "build used a tampered store entry (status $status)" "$out"
 fi
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && ! printf '%s' "$out" | grep -q 'hello .*entry'; then
+  ok "list does not read a module entry from a tampered store tree"
+else
+  bad "list trusted a tampered store tree (status $status)" "$out"
+fi
 out=$("$loki" install 2>&1)
 if [ $? -eq 0 ] && "$loki" verify >/dev/null 2>&1; then
   ok "install refetches a store entry that no longer matches the lock"
