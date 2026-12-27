@@ -1033,11 +1033,31 @@ fn removeInstalled(ctx: Ctx, pkg: string, bins: string[], links: string[]): void
 }
 
 // Removes installed modules and bin links for packages and path dependencies
-// that are in `from` and not in `to`. The shared store keeps its entries.
+// that are in `from` and not in `to`, and for registry packages whose version,
+// bins or links changed, so the following install writes the new shape without
+// leaving stale links or app binaries behind. The shared store keeps its entries.
 fn pruneDiff(ctx: Ctx, from: Lock, to: Lock): void {
   for (const p of from.packages) {
-    if (lockHasPackage(to, p.name)) { continue; }
-    removeInstalled(ctx, p.name, p.bins, p.links);
+    let found = false;
+    let nextVersion = "";
+    let nextBins: string[] = [];
+    let nextLinks: string[] = [];
+    for (const q of to.packages) {
+      if (q.name === p.name) {
+        found = true;
+        nextVersion = q.version;
+        nextBins = q.bins;
+        nextLinks = q.links;
+      }
+    }
+    if (!found) {
+      removeInstalled(ctx, p.name, p.bins, p.links);
+      continue;
+    }
+    if (nextVersion !== p.version || !sameStrings(p.bins, nextBins) || !sameStrings(p.links, nextLinks)) {
+      const root = installRoot(ctx);
+      uninstallOne(root.binRoot, p.name, p.bins, p.links);
+    }
   }
   for (const p of from.paths) {
     if (lockHasPath(to, p.name)) { continue; }
