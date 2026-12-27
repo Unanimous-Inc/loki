@@ -274,28 +274,6 @@ fn hashFor(sums: string, asset: string): string {
   return "";
 }
 
-fn unsafePath(entry: string): boolean {
-  if (entry.length === 0) { return false; }
-  if (entry[0] === "/") { return true; }
-  for (const part of entry.split("/")) {
-    if (part === "..") { return true; }
-  }
-  return false;
-}
-
-fn checkListing(tarPath: string, label: string, cwd: string): void {
-  const r = u.capture("tar", ["-tzf", tarPath], cwd);
-  if (r.code !== 0) {
-    throw new Error("cannot read the tarball for " + label + ": " + r.err.trim());
-  }
-  for (const raw of r.out.split("\n")) {
-    const entry = raw.trim();
-    if (unsafePath(entry)) {
-      throw new Error("refusing to unpack " + label + ": the tarball names `" + entry + "`, outside its directory");
-    }
-  }
-}
-
 fn afterKey(body: string, key: string): string {
   const at = body.indexOf("\"" + key + "\"");
   if (at < 0) { return ""; }
@@ -350,7 +328,7 @@ fn install(versionArg: string): number {
   const tarPath = u.join(tandemDir(), ".download-" + version + ".tar.gz");
   fs.writeFile(tarPath, body);
   try {
-    checkListing(tarPath, "tandem " + version, tandemDir());
+    u.checkTar(tarPath, "tandem " + version, tandemDir());
     const ex = u.capture("tar", ["-xzf", tarPath, "-C", staging], tandemDir());
     if (ex.code !== 0) {
       throw new Error("could not unpack tandem " + version + ": " + ex.err.trim());
