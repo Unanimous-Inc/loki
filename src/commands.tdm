@@ -520,6 +520,11 @@ export fn initCmd(opts: Options): f64 {
   const ignore = u.join(target, ".gitignore");
   if (!fs.exists(ignore)) { fs.writeFile(ignore, p.gitignore); }
   u.eline("     created " + name + " in " + target);
+  if (u.clean(target) === u.clean(opts.dir)) {
+    u.eline("     next: loki build");
+  } else {
+    u.eline("     next: cd " + target + " && loki build");
+  }
   return 0;
 }
 
