@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `loki outdated` compares every locked package with the catalog's latest
+  version, marking direct pinned/rolling and transitive requirements, with
+  `--all` and `--json`.
 - `loki audit` reports every lock, store, link and reproducibility finding in
   one offline run, with `--strict` to fail on warnings.
 - `loki fmt` rewrites `loki.toon` in canonical TOON form, with `--check` for CI

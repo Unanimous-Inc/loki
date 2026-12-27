@@ -33,6 +33,7 @@ fn usage(): void {
   u.line("  add <name|path>  add a registry package (pinned, or name@rolling) or a path dependency");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
   u.line("  refresh          look every requirement up again and rewrite loki.lock");
+  u.line("  outdated         list locked packages with a newer catalog version");
   u.line("  store            list the content-addressed package store (or `loki store clean`)");
   u.line("  list             print the graph in loki.lock");
   u.line("  why <name>       explain why a package is in loki.lock and who requires it");
@@ -73,6 +74,8 @@ fn usage(): void {
   u.line("  --check           with fmt: exit 1 when loki.toon is not canonical; write nothing");
   u.line("  --stdout          with fmt: print the canonical loki.toon; write nothing");
   u.line("  --strict          with audit: treat warnings as failures");
+  u.line("  --all             with outdated: list current packages too");
+  u.line("  --json            with outdated: print the rows as a JSON array");
   u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
   u.line("  --global          install globally into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("                    (--use-experimental-global-install is the old spelling of --global)");
@@ -103,6 +106,8 @@ fn defaults(): cmd.Options {
     check: false,
     stdout: false,
     strict: false,
+    all: false,
+    json: false,
     rest: [],
     words: [],
   };
@@ -147,6 +152,8 @@ async fn main(): f64 {
     if (word === "--check") { opts.check = true; continue; }
     if (word === "--stdout") { opts.stdout = true; continue; }
     if (word === "--strict") { opts.strict = true; continue; }
+    if (word === "--all") { opts.all = true; continue; }
+    if (word === "--json") { opts.json = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
     if (word === "--global" || word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
@@ -190,6 +197,7 @@ async fn main(): f64 {
   if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "fmt") { return cmd.fmtCmd(opts); }
   if (command === "audit") { return cmd.auditCmd(opts); }
+  if (command === "outdated") { return await cmd.outdatedCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }

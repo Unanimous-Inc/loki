@@ -16,6 +16,7 @@ import * as tree from "./tree.tdm";
 import * as lint from "./lint.tdm";
 import * as fmt from "./fmt.tdm";
 import * as audit from "./audit.tdm";
+import * as outdated from "./outdated.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -41,6 +42,8 @@ export interface Options {
   check: boolean;   // `fmt --check`: exit 1 when the file is not canonical
   stdout: boolean;  // `fmt --stdout`: print the canonical bytes, write nothing
   strict: boolean;  // `audit --strict`: treat warnings as failures
+  all: boolean;     // `outdated --all`: list current packages too
+  json: boolean;    // `outdated --json`: print the rows as a JSON array
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -464,6 +467,41 @@ export fn lintCmd(opts: Options): f64 {
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
   u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
+  return 0;
+}
+
+// The catalog fetch runs in an async helper so a connection failure, which
+// tandem raises as a panic, crosses an await and becomes catchable here.
+async fn catalogForOutdated(url: string): catalog.Catalog {
+  return catalog.load(url);
+}
+
+// `loki outdated`: compare every locked package with the catalog's latest
+// published version. It reads the manifest and lock as they are and never
+// resolves or writes anything.
+export async fn outdatedCmd(opts: Options): f64 {
+  const root = mf.load(opts.dir);
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki outdated: loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+  let cat = catalog.parse("", "");
+  if (current.packages.length > 0) {
+    const url = registry.catalogUrl(root);
+    try {
+      cat = await catalogForOutdated(url);
+    } catch (e) {
+      throw new Error("loki outdated: could not fetch " + url + ": " + doc.reason(e));
+    }
+  }
+  const items = outdated.rows(root, current, cat);
+  if (opts.json) {
+    u.line(outdated.json(items, opts.all));
+  } else {
+    for (const line of outdated.lines(items, opts.all)) { u.line(line); }
+    u.line(outdated.summary(items));
+  }
+  if (outdated.outdatedCount(items) + outdated.missingCount(items) > 0) { return 1; }
   return 0;
 }
 
