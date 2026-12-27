@@ -67,12 +67,17 @@ export fn read(dir: string): Lock {
   }
   const lock = empty(strOf(field(root, "catalog"), ""));
   lock.version = version.kind === "num" ? version.num : 0;
+  if (lock.version !== 1) {
+    throw new Error("loki.lock: lockfile version " + String(lock.version)
+      + " is not supported (this loki reads version 1)");
+  }
 
   const packages = field(root, "package");
   if (packages.kind === "arr") {
     for (const item of packages.items) {
       const name = strOf(field(item, "name"), "");
       if (name.length === 0) { throw new Error("loki.lock: a package block has no name"); }
+      if (has(lock, name)) { throw new Error("loki.lock: two package blocks are named '" + name + "'"); }
       const requires: Req[] = [];
       for (const r of field(item, "require").items) {
         requires.push(mf.req(strOf(field(r, "name"), ""), strOf(field(r, "version"), "0.0.0")));
@@ -96,6 +101,9 @@ export fn read(dir: string): Lock {
       const path = strOf(field(item, "path"), "");
       if (name.length === 0 || path.length === 0) {
         throw new Error("loki.lock: a path block needs a name and a path");
+      }
+      for (const p of lock.paths) {
+        if (p.name === name) { throw new Error("loki.lock: two path blocks are named '" + name + "'"); }
       }
       lock.paths.push(pathDep(name, path, u.abs(path, dir)));
     }
