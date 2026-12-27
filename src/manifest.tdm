@@ -125,6 +125,46 @@ fn knownKey(k: string): boolean {
   return false;
 }
 
+
+// A path dependency is resolved against the package; a bare name is an
+// installed package, found the same way the compiler's loader finds one:
+// under $LOKI_PREFIX/lib/<name>, then vendor/<name> or <name> from the package
+// directory upward.
+fn resolveDep(dep: string, dir: string): string {
+  if (dep.length === 0 || dep[0] === "." || dep[0] === "/" || dep.indexOf("/") >= 0) {
+    return u.abs(dep, dir);
+  }
+  let name = dep;
+  if (name.length > 4 && name.slice(name.length - 4) === ".tdm") {
+    name = name.slice(0, name.length - 4);
+  }
+  const env = os.getenv("LOKI_PREFIX");
+  let prefix = "";
+  if (env !== undefined && env.length > 0) {
+    prefix = u.clean(env);
+  } else {
+    const home = os.getenv("HOME");
+    if (home !== undefined && home.length > 0) { prefix = u.join(home, ".loki"); }
+  }
+  if (prefix.length > 0) {
+    const installed = u.join(prefix, "lib/" + name);
+    if (exists(installed)) { return installed; }
+  }
+  let here = dir;
+  while (true) {
+    const vendored = u.join(here, "vendor/" + name);
+    if (exists(vendored)) { return vendored; }
+    const beside = u.join(here, name);
+    if (exists(beside)) { return beside; }
+    if (here === "/") { break; }
+    const parent = u.dir(here);
+    if (parent === here) { break; }
+    here = parent;
+  }
+  throw new Error("package.tdm: dependency '" + name + "' is not installed; run `loki add " + name
+    + "` to install it");
+}
+
 export fn load(dirIn: string): Manifest {
   const dir = u.clean(dirIn);
   const file = fileFor(dir);
