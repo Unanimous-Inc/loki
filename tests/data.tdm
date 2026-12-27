@@ -187,6 +187,11 @@ assert(tc.compare("4.13.0", "4.12.1") > 0);
 assert(tc.supported("4.12.0"));
 assert(tc.supported("4.13.0"));
 assert(!tc.supported("4.11.0"));
+assert(tc.versionFromOutput("tandem 4.13.0") === "4.13.0");
+assert(tc.versionFromOutput("tandem 4.13.0 (build abc)") === "4.13.0");
+assert(tc.versionFromOutput("tandem\tv4.13.0\n") === "4.13.0");
+assert(tc.versionFromOutput("no version here") === "");
+assert(tc.versionFromOutput("") === "");
 let oldErr = "";
 try { tc.requireSupported("4.11.0"); } catch (e) { oldErr = String(e); }
 assert(contains(oldErr, "older than the 4.12.0") && contains(oldErr, "loki tandem use"), oldErr);

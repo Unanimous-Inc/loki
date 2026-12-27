@@ -112,16 +112,41 @@ fn target(): string {
     + ": Tandem ships Linux x86-64, macOS arm64 and macOS x86-64");
 }
 
-fn probe(bin: string): string {
-  const r = u.capture(bin, ["--version"], process.cwd());
-  if (r.code !== 0) { return ""; }
-  const tokens = r.out.trim().split(" ");
-  for (const t of tokens) {
-    if (t.length > 0 && t[0] >= "0" && t[0] <= "9" && t.indexOf(".") > 0) {
-      try { return normalizeVersion(t); } catch (e) { return ""; }
+export fn versionFromOutput(text: string): string {
+  let token = "";
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text[i] : " ";
+    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      const first = token.length > 0 ? token[0] : "";
+      const digit = first >= "0" && first <= "9";
+      const vdigit = first === "v" && token.length > 1 && token[1] >= "0" && token[1] <= "9";
+      if ((digit || vdigit) && token.indexOf(".") > 0) {
+        try { return normalizeVersion(token); } catch (e) { return ""; }
+      }
+      token = "";
+    } else {
+      token = token + c;
     }
   }
   return "";
+}
+
+fn probeIn(bin: string, cwd: string): string {
+  const r = u.capture(bin, ["--version"], cwd);
+  if (r.code !== 0) { return ""; }
+  return versionFromOutput(r.out);
+}
+
+fn probe(bin: string): string {
+  return probeIn(bin, process.cwd());
+}
+
+fn probeOrThrow(bin: string, what: string): string {
+  const v = probe(bin);
+  if (v.length === 0) {
+    throw new Error(what + " did not answer --version; check that it is a Tandem binary or unset TANDEM");
+  }
+  return v;
 }
 
 // ---------------------------------------------------------------- installed
@@ -355,11 +380,21 @@ fn install(versionArg: string): number {
     fs.chmod(real, 493);
     fs.mkdir(u.join(staging, "bin"), { recursive: true });
     const launcher = "#!/bin/sh\n"
-      + "TANDEM_RUNTIME=\"" + dest + "/runtime\"\n"
+      + "here=$(CDPATH= cd \"$(dirname \"$0\")\" && pwd)\n"
+      + "TANDEM_RUNTIME=\"$here/../runtime\"\n"
       + "export TANDEM_RUNTIME\n"
-      + "exec \"" + u.join(dest, "tandem") + "\" \"$@\"\n";
+      + "exec \"$here/../tandem\" \"$@\"\n";
     fs.writeFile(nested, launcher);
     fs.chmod(nested, 493);
+    const smoke = u.captureTimeout(nested, ["--version"], staging, 10000);
+    const smokeVersion = smoke.code === 0 ? versionFromOutput(smoke.out) : "";
+    if (smokeVersion !== version) {
+      let detail = (smoke.err + smoke.out).trim();
+      if (smoke.timedOut) { detail = "timed out after 10s"; }
+      if (detail.length === 0) { detail = "exit " + String(smoke.code); }
+      throw new Error("the tandem " + version + " archive did not answer `--version` with " + version + ": " + detail);
+    }
+    if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
     fs.rename(staging, dest);
   } catch (e) {
     if (fs.exists(tarPath)) { fs.unlink(tarPath); }
