@@ -22,6 +22,7 @@ loki update           # replace this loki with the latest rolling release
 loki upgrade          # same as update: replace this loki with the latest rolling release
 loki why <name>       # explain why a package is in loki.lock and who requires it
 loki tree             # print the resolved dependency tree from loki.lock
+loki outdated         # list locked packages with a newer catalog version
 loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
@@ -36,7 +37,8 @@ Dependency commands read and write the lockfile: `install`, `add <name|path>`,
 `remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
 and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
-transitive, path and orphan entries. `loki search` and `loki info` read the
+transitive, path and orphan entries; `loki outdated` compares the lock with the
+catalog's latest published versions. `loki search` and `loki info` read the
 catalog and its claims ledger; `loki store` shows the shared package store and
 `loki store clean` empties it; `loki doctor` checks the compiler, store,
 package, path dependencies, lock, locked store trees, links, modules and
@@ -51,7 +53,7 @@ Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 current), `-v` (a unit's output when it succeeds), `--global` (install into
 `$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
 accepted), `--check` / `--stdout` (with `fmt`), `--strict` (with `audit`:
-treat warnings as failures).
+treat warnings as failures), `--all` / `--json` (with `outdated`).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -327,6 +329,31 @@ orphan
 ```
 
 `loki tree` exits 1 and names the fix when `loki.lock` is missing.
+
+## Checking for outdated packages
+
+`loki outdated` compares every locked package with the catalog's latest
+published version. It reads `package.tdm`, `loki.toon` and `loki.lock` as they
+are — it never resolves or writes anything — and fetches the catalog only when
+the lock has registry packages:
+
+```
+$ loki outdated
+hello 0.1.0 0.3.0 direct (pinned)
+outdated: 1 package(s) outdated
+```
+
+Each line is `name current latest scope`: `direct (pinned)` for a pinned
+requirement (`loki refresh` will not move it), `direct (rolling)` for a rolling
+one (`refresh` moves it), and `transitive` for a package pulled in by another
+locked package. A locked package the catalog does not publish prints `-` and
+`(not in catalog)`. `loki outdated` exits 1 when anything is outdated or
+missing, and 0 when everything is current.
+
+`loki outdated --all` lists every locked package, current ones included;
+`loki outdated --json` prints the selected rows as a JSON array with `name`,
+`current`, `latest`, `scope`, `outdated` and `missing` fields. The exit status
+still reports whether anything needs attention.
 
 ## Installing: the shared store, no `vendor/`, and bare imports
 
