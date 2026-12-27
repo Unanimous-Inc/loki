@@ -1038,6 +1038,68 @@ fn doctorVendor(root: Manifest, current: Lock, checks: doc.Check[]): void {
   }
 }
 
+fn doctorLinks(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
+  const prefix = installRoot(ctx).binRoot;
+  const problems: string[] = [];
+  let names = 0;
+  if (ctx.root.bins.length > 0) {
+    names = names + installedNames(ctx.root.name, ctx.root.bins, ctx.root.links).length;
+    const p = badLink(prefix, ctx.root.name, ctx.root.bins, ctx.root.links);
+    if (p.length > 0) { problems.push(ctx.root.name + ": " + p); }
+  }
+  for (const dep of deps) {
+    if (dep.bins.length === 0) { continue; }
+    names = names + installedNames(dep.name, dep.bins, dep.links).length;
+    const p = badLink(prefix, dep.name, dep.bins, dep.links);
+    if (p.length > 0) { problems.push(dep.name + ": " + p); }
+  }
+  for (const p of ctx.locked.packages) {
+    if (p.bins.length === 0) { continue; }
+    names = names + installedNames(p.name, p.bins, p.links).length;
+    const problem = badLink(prefix, p.name, p.bins, p.links);
+    if (problem.length > 0) { problems.push(p.name + ": " + problem); }
+  }
+  if (problems.length > 0) {
+    checks.push(doc.check("links", false, problems.join("; ") + "; run `loki install`"));
+  } else if (names === 0) {
+    checks.push(doc.check("links", true, "no installed binaries"));
+  } else {
+    checks.push(doc.check("links", true, String(names) + " installed name(s) point at their binaries"));
+  }
+}
+
+fn doctorModules(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
+  const root = installRoot(ctx);
+  const problems: string[] = [];
+  const seen: string[] = [];
+  if (!root.project) {
+    const p = badModule(root, ctx.root.name);
+    if (p.length > 0) { problems.push(p); }
+  }
+  seen.push(ctx.root.name);
+  for (const dep of deps) {
+    let already = false;
+    for (const n of seen) { if (n === dep.name) { already = true; } }
+    if (already) { continue; }
+    seen.push(dep.name);
+    const p = badModule(root, dep.name);
+    if (p.length > 0) { problems.push(p); }
+  }
+  for (const p of ctx.locked.packages) {
+    let already = false;
+    for (const n of seen) { if (n === p.name) { already = true; } }
+    if (already) { continue; }
+    seen.push(p.name);
+    const problem = badModule(root, p.name);
+    if (problem.length > 0) { problems.push(problem); }
+  }
+  if (problems.length > 0) {
+    checks.push(doc.check("modules", false, problems.join("; ") + "; run `loki install`"));
+  } else {
+    checks.push(doc.check("modules", true, "installed modules are importable"));
+  }
+}
+
 async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): number {
   const depManifests: Manifest[] = [];
   const depProblems: string[] = [];
@@ -1083,6 +1145,9 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): numb
     doctorVendor(root, current, checks);
   }
 
+  const ctx: Ctx = { root: root, locked: current, opts: opts };
+  doctorLinks(ctx, depManifests, checks);
+  doctorModules(ctx, depManifests, checks);
   return 0;
 }
 
