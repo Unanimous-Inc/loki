@@ -35,6 +35,7 @@ fn usage(): void {
   u.line("  refresh          look every requirement up again and rewrite loki.lock");
   u.line("  store            list the content-addressed package store (or `loki store clean`)");
   u.line("  list             print the graph in loki.lock");
+  u.line("  why <name>       explain why a package is in loki.lock and who requires it");
   u.line("  verify           recompute every locked tree digest; apart from the rolling-release check, no network");
   u.line("");
   u.line("Catalog");
@@ -172,6 +173,7 @@ async fn main(): number {
   if (command === "search") { return cmd.searchCmd(opts.dir, opts.words); }
   if (command === "info") { return cmd.infoCmd(opts.dir, opts.words); }
   if (command === "doctor") { return await cmd.doctor(opts); }
+  if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
 
   const picked = toolchain.resolve(opts.dir);
