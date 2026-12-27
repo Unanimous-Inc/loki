@@ -1,18 +1,5 @@
 name     = "loki"
-entry    = "src/main.tdm"
-compiler = "4.9.100"
-deps     = []
-
-targets = [
-  { name = "loki", kind = "binary", sources = ["src/main.tdm"], roots = ["src"] },
-  { name = "unit", kind = "test",   sources = ["tests/data.tdm"], roots = ["src", "tests"] },
-]
-
-profiles = [
-  { name = "dev",     flags = ["-O0"] },
-  { name = "release", flags = ["-O2"] },
-]
-
-scripts = [
-  { name = "cases", run = "sh tests/cli.sh bin/loki" },
-]
+version  = "0.1.0"
+compiler = "4.12.0"
+source   = "Unanimous-Inc/loki"
+loki     = "loki.toon"
