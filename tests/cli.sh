@@ -746,6 +746,25 @@ else
   bad "root package clean gave status $status" "$out; $(ls -la ../tool 2>&1)"
 fi
 
+(cd "$work/ws/app" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+if [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/bench" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "target clean fixture has app, tests and bench build directories"
+else
+  bad "target clean fixture did not build" "$(find "$work/ws/app/build" -maxdepth 4 -type d 2>&1)"
+fi
+
+out=$(cd "$work/ws/app" && "$loki" clean --target tests 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev/app/tests' \
+   && [ ! -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/build/dev/app/bench" ] \
+   && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target removes only that target's build directory"
+else
+  bad "clean --target tests gave status $status" "$out; $(find "$work/ws/app/build" -maxdepth 4 -type d 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
