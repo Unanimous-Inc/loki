@@ -465,6 +465,11 @@ mkrepo() {
   printf 'name = "bad"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/bad/package.tdm"
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
   ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm src )
+  mkdir -p "$work/repo/evil/src"
+  printf 'name = "evil"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/evil/package.tdm"
+  printf 'export fn hi(): string { return "hi"; }\n' > "$work/repo/evil/src/lib.tdm"
+  ln -s /etc/passwd "$work/repo/evil/src/leak"
+  ( cd "$work/repo" && tar -czf evil-0.1.0.tar.gz -C evil package.tdm src )
   h1=$(sha256sum "$work/repo/hello-0.1.0.tar.gz" | cut -d' ' -f1)
   h2=$(sha256sum "$work/repo/hello-0.2.0.tar.gz" | cut -d' ' -f1)
   h3=$(sha256sum "$work/repo/hello-0.3.0.tar.gz" | cut -d' ' -f1)
@@ -472,6 +477,7 @@ mkrepo() {
   hg2=$(sha256sum "$work/repo/gizmo-0.2.0.tar.gz" | cut -d' ' -f1)
   hg3=$(sha256sum "$work/repo/gizmo-0.3.0.tar.gz" | cut -d' ' -f1)
   hb=$(sha256sum "$work/repo/bad-0.1.0.tar.gz" | cut -d' ' -f1)
+  he=$(sha256sum "$work/repo/evil-0.1.0.tar.gz" | cut -d' ' -f1)
   {
     printf '# test catalog\n'
     printf 'hello 0.1.0 http://127.0.0.1:%s/hello-0.1.0.tar.gz %s\n' "$port" "$h1"
@@ -479,6 +485,7 @@ mkrepo() {
     printf 'gizmo 0.1.0 http://127.0.0.1:%s/gizmo-0.1.0.tar.gz %s\n' "$port" "$hg1"
     printf 'gizmo 0.2.0 http://127.0.0.1:%s/gizmo-0.2.0.tar.gz %s\n' "$port" "$hg2"
     printf 'bad   0.1.0 http://127.0.0.1:%s/bad-0.1.0.tar.gz %s\n' "$port" "0000000000000000000000000000000000000000000000000000000000000000"
+    printf 'evil  0.1.0 http://127.0.0.1:%s/evil-0.1.0.tar.gz %s\n' "$port" "$he"
   } > "$work/repo/index.tdm"
 }
 
@@ -560,6 +567,41 @@ else
 fi
 if grep -q 'name = "bad"' package.tdm; then
   "$loki" remove bad >/dev/null 2>&1
+fi
+
+mkdir -p "$work/evilapp/src"
+printf 'name = "evilapp"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = []\n' "$port" > "$work/evilapp/package.tdm"
+printf 'println("evilapp");\n' > "$work/evilapp/src/main.tdm"
+out=$(cd "$work/evilapp" && "$loki" add evil 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'not a regular file or directory' \
+   && [ ! -d "$work/evilapp/vendor/evil" ]; then
+  ok "a tarball holding a symlink is refused before unpacking"
+else
+  bad "symlink tarball gave status $status" "$out"
+fi
+
+mkdir -p "$work/badlock/src"
+printf 'name = "badlock"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.1.0" }]\n' "$port" > "$work/badlock/package.tdm"
+printf 'println("badlock");\n' > "$work/badlock/src/main.tdm"
+cat > "$work/badlock/loki.lock" <<EOF
+lockfile = 1
+catalog = "http://127.0.0.1:$port/index.tdm"
+
+package "hello" {
+  version = "0.1.0"
+  url     = "http://127.0.0.1:$port/hello-0.1.0.tar.gz"
+  sha256  = "abc"
+  tree    = "def"
+  require = []
+}
+EOF
+out=$(cd "$work/badlock" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "has no sha256 digest"; then
+  ok "install refuses a lock entry whose sha256 is not a digest"
+else
+  bad "malformed lock digest gave status $status" "$out"
 fi
 
 # --------------------------------------------------- the registry: pinned vs rolling
