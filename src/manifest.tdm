@@ -73,6 +73,28 @@ export fn req(name: string, version: string): Req {
   return { name: name, version: version };
 }
 
+// A copy of the manifest with a different `require` list, for resolving a
+// change before anything is written to disk.
+export fn withRequiresList(m: Manifest, requires: Req[]): Manifest {
+  return {
+    dir: m.dir, file: m.file, name: m.name, entry: m.entry, compiler: m.compiler,
+    catalog: m.catalog, source: m.source, deps: m.deps, depDirs: m.depDirs,
+    requires: requires, targets: m.targets, scripts: m.scripts, profiles: m.profiles,
+    flags: m.flags, bins: m.bins, links: m.links, text: m.text, doc: m.doc,
+  };
+}
+
+// A copy of the manifest with a different `deps` list and its resolved
+// directories, for resolving a change before anything is written to disk.
+export fn withDepsList(m: Manifest, deps: string[], depDirs: string[]): Manifest {
+  return {
+    dir: m.dir, file: m.file, name: m.name, entry: m.entry, compiler: m.compiler,
+    catalog: m.catalog, source: m.source, deps: deps, depDirs: depDirs,
+    requires: m.requires, targets: m.targets, scripts: m.scripts, profiles: m.profiles,
+    flags: m.flags, bins: m.bins, links: m.links, text: m.text, doc: m.doc,
+  };
+}
+
 export fn kinds(): string {
   return "library, binary, test, benchmark";
 }

@@ -67,12 +67,17 @@ export fn read(dir: string): Lock {
   }
   const lock = empty(strOf(field(root, "catalog"), ""));
   lock.version = version.kind === "num" ? version.num : 0;
+  if (lock.version !== 1) {
+    throw new Error("loki.lock: lockfile version " + String(lock.version)
+      + " is not supported (this loki reads version 1)");
+  }
 
   const packages = field(root, "package");
   if (packages.kind === "arr") {
     for (const item of packages.items) {
       const name = strOf(field(item, "name"), "");
       if (name.length === 0) { throw new Error("loki.lock: a package block has no name"); }
+      if (has(lock, name)) { throw new Error("loki.lock: two package blocks are named '" + name + "'"); }
       const requires: Req[] = [];
       for (const r of field(item, "require").items) {
         requires.push(mf.req(strOf(field(r, "name"), ""), strOf(field(r, "version"), "0.0.0")));
@@ -96,6 +101,9 @@ export fn read(dir: string): Lock {
       const path = strOf(field(item, "path"), "");
       if (name.length === 0 || path.length === 0) {
         throw new Error("loki.lock: a path block needs a name and a path");
+      }
+      for (const p of lock.paths) {
+        if (p.name === name) { throw new Error("loki.lock: two path blocks are named '" + name + "'"); }
       }
       lock.paths.push(pathDep(name, path, u.abs(path, dir)));
     }
@@ -254,11 +262,25 @@ export fn satisfies(want: string, have: string): boolean {
 
 // Build the lock a manifest implies. Locked entries are carried over verbatim
 // when they still satisfy the requirement (exactly, when pinned; any resolved
-// version, when rolling), which is what makes the build deterministic and
-// offline; a requirement this build cannot place is named, not guessed.
-export fn resolve(m: Manifest, previous: Lock): Lock {
-  const lock = empty(m.catalog);
-  for (const r of m.requires) {
+// version, when rolling), and their own `require` edges are carried with them,
+// which is what makes the build deterministic and offline; a requirement this
+// build cannot place is named, not guessed. The lock records the catalog the
+// manifest names, or the effective `catalog` when it names none.
+export fn resolve(m: Manifest, previous: Lock, catalog: string): Lock {
+  const lock = empty(m.catalog.length > 0 ? m.catalog : catalog);
+  const queue: Req[] = [];
+  for (const r of m.requires) { queue.push(r); }
+  let pos = 0;
+  while (pos < queue.length) {
+    const r = queue[pos];
+    pos = pos + 1;
+    if (has(lock, r.name)) {
+      const have = find(lock, r.name);
+      if (!satisfies(r.version, have.version)) {
+        throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + have.version + " is locked");
+      }
+      continue;
+    }
     if (!has(previous, r.name)) {
       throw new Error("loki.lock: " + r.name + " " + r.version
         + " is required but not locked, and this build cannot resolve a registry package"
@@ -275,6 +297,7 @@ export fn resolve(m: Manifest, previous: Lock): Lock {
       entry = withBins(lockedItem, dep.bins, dep.links);
     }
     lock.packages.push(entry);
+    for (const r2 of entry.requires) { queue.push(r2); }
   }
   for (let i = 0; i < m.deps.length; i++) {
     const dir = m.depDirs[i];
@@ -284,9 +307,26 @@ export fn resolve(m: Manifest, previous: Lock): Lock {
   return lock;
 }
 
-// Every requirement has an entry, every path dependency a marker, and nothing
-// is locked that nothing requires.
-export fn check(m: Manifest, lock: Lock): string {
+fn containsName(items: string[], name: string): boolean {
+  for (const item of items) {
+    if (item === name) { return true; }
+  }
+  return false;
+}
+
+// Every requirement has an entry, every locked package is reachable from the
+// root through `require` edges, every edge is satisfied, every path dependency
+// has a marker, and the lock was resolved against the catalog the manifest
+// names. Nothing is locked that nothing requires.
+export fn check(m: Manifest, lock: Lock, catalog: string): string {
+  if (m.catalog.length > 0 && lock.catalog !== m.catalog) {
+    return "the catalog is " + m.catalog + " in package.tdm but " + lock.catalog + " in loki.lock";
+  }
+  if (m.catalog.length === 0 && lock.catalog.length > 0 && lock.catalog !== catalog) {
+    return "the catalog is " + catalog + " by default but " + lock.catalog + " in loki.lock";
+  }
+  const reachable: string[] = [];
+  const queue: string[] = [];
   for (const r of m.requires) {
     if (!has(lock, r.name)) {
       return r.name + " " + r.version + " is required in package.tdm but not locked";
@@ -295,13 +335,34 @@ export fn check(m: Manifest, lock: Lock): string {
     if (!satisfies(r.version, entry.version)) {
       return r.name + " " + r.version + " is required in package.tdm but " + entry.version + " is locked";
     }
+    if (!containsName(reachable, r.name)) {
+      reachable.push(r.name);
+      queue.push(r.name);
+    }
+  }
+  let pos = 0;
+  while (pos < queue.length) {
+    const name = queue[pos];
+    pos = pos + 1;
+    const p = find(lock, name);
+    for (const r of p.requires) {
+      if (!has(lock, r.name)) {
+        return p.name + " requires " + r.name + " " + r.version + " but it is not locked";
+      }
+      const dep = find(lock, r.name);
+      if (!satisfies(r.version, dep.version)) {
+        return p.name + " requires " + r.name + " " + r.version + " but " + dep.version + " is locked";
+      }
+      if (!containsName(reachable, r.name)) {
+        reachable.push(r.name);
+        queue.push(r.name);
+      }
+    }
   }
   for (const p of lock.packages) {
-    let wanted = false;
-    for (const r of m.requires) {
-      if (r.name === p.name) { wanted = true; break; }
+    if (!containsName(reachable, p.name)) {
+      return p.name + " is locked but nothing requires it";
     }
-    if (!wanted) { return p.name + " is locked but nothing requires it"; }
   }
   for (const dep of m.depDirs) {
     const name = mf.load(dep).name;

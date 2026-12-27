@@ -26,8 +26,9 @@ Dependency commands read and write the lockfile: `install`, `add <path>`,
 `remove <name>`, `refresh`, `list`, `verify`.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
-`-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
-`--force` (rebuild even when current), `-v` (a unit's output when it succeeds),
+`-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
+`install --locked` installs from the lock alone), `--force` (rebuild even when
+current), `-v` (a unit's output when it succeeds),
 `--use-experimental-global-install` (install into `$LOKI_PREFIX` instead of the
 project).
 
@@ -77,7 +78,7 @@ number:
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
 | `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
-| `bin` | no | `string[]` | artefacts `loki install` copies to `$PREFIX/apps/<name>/` and links into `$PREFIX/bin/` |
+| `bin` | no | `string[]` | artefacts `loki install` copies to `<install root>/apps/<name>/` and links into `<install root>/bin/` (the project's `.loki/` by default, `$LOKI_PREFIX` behind the global flag) |
 | `links` | no | `string[]` | bare extra names that point at the first `bin` |
 
 `bin` entries are package-relative paths to built artefacts; each `links` name
@@ -142,7 +143,9 @@ checks the shape.
 ## The lockfile
 
 `loki.lock` is what resolution writes and the build reads. Exact versions only,
-sorted by name, one fixed field order, one block per dependency:
+sorted by name, one fixed field order, one block per dependency. The file is
+read as lockfile version 1; any other version, and two package or path blocks
+with the same name, are refused by name:
 
 ```
 lockfile = 1
@@ -165,13 +168,19 @@ requirement's block carries the exact version, url, sha256 and tree it resolved
 to when it was installed, so `verify` answers from the lock without the network.
 When the lock is
 missing or out of date, the command rewrites it first — unless `--locked` was
-given, in which case loki refuses to resolve and says what is stale and why. With
-a current lock, `--locked` writes nothing at all.
+given, in which case loki refuses to resolve and says what is stale and why.
+With a current lock, `--locked` resolves nothing and rewrites no lock; `loki
+install --locked` installs from the lock alone — fetching any missing or
+mismatched vendor tree from the url and sha256 the lock records, and installing
+its bins and modules — without reading the catalog. A lock resolved against a
+different `catalog` than the manifest names (or the default when it names none)
+is out of date, and `--locked` refuses it.
 
-`verify` recomputes every locked tree digest from `vendor/`, checks that every
-installed package's entry is where a bare import will look for it, and says
-every path dependency is *not verified*, because a directory being edited is not
-a fact the lock can hold. It makes no network call.
+`verify` recomputes every locked tree digest from `vendor/` (direct and
+transitive packages alike), checks that every installed package's entry is
+where a bare import will look for it, and says every path dependency is *not
+verified*, because a directory being edited is not a fact the lock can hold. It
+makes no network call.
 
 ## Installing: `bin`, `links` and bare imports
 
@@ -186,9 +195,10 @@ links = ["redis-cli"]          # extra names that answer to that binary
 ```
 
 `entry` is required — a manifest without one is refused by name rather than
-guessed at. A consumer writes `import { connect } from "redis"`, or
-`"redis.tdm"`, or `"redis/src/sub.tdm"` for a subpath, never
-`"redis/src/main.tdm"`.
+guessed at. A consumer writes `import { connect } from "redis"` (or
+`"redis.tdm"`), which resolves to the package's `entry`. A specifier that
+contains a slash is a path relative to the importer, not a package subpath, so
+`"redis/src/sub.tdm"` does not reach into the installed package.
 
 Packages are **project-level**: a package is a `package.tdm` in its project,
 and `loki install` installs into that project and nowhere else. Each path
@@ -269,12 +279,19 @@ $ loki install
 `add <name>` records the resolved version in `require`, downloads the tarball
 to `vendor/<name>`, checks its bytes against the catalog's sha256 **before**
 anything is unpacked, and writes the version, url, sha256, unpacked tree digest
-and the package's own requirements into `loki.lock`. A tarball whose checksum
-does not match is refused and leaves `vendor/<name>` untouched; so is a lock
-entry whose sha256 is not a 64-digit hex digest, and a tarball holding a
-symlink, hardlink or device node, or a path outside the package directory.
-`install` fetches every locked requirement whose vendor tree is missing or no
-longer matches the lock.
+and the package's own requirements into `loki.lock`. Transitive requirements
+are resolved and locked beside the direct one, and `list` and `verify` show
+them too. A tarball whose checksum does not match is refused and leaves
+`vendor/<name>` untouched; so is a lock entry whose sha256 is not a 64-digit
+hex digest, and a tarball holding a symlink, hardlink or device node, or a path
+outside the package directory. `add` resolves and installs the new package
+before writing `package.tdm` or `loki.lock`, so a failed add leaves the
+manifest, lock and existing vendor trees as they were; a successful add also
+installs the package's bins and module. `install` fetches every locked
+requirement whose vendor tree is missing or no longer matches the lock, and
+removes vendor trees, modules and links for packages the manifest no longer
+requires. Two requirements that cannot agree on a version are refused with an
+error naming both, never resolved by overwriting one with the other.
 
 ```
 $ loki refresh
@@ -285,10 +302,12 @@ $ loki remove ansi
 ```
 
 `refresh` looks only rolling requirements up in the catalog again, moves each
-to the highest published version, replaces `vendor/<name>` and rewrites the
-lock; a pinned requirement stays at its exact version. `remove <name>` takes a
-registry requirement out of `package.tdm`, deletes its vendor tree, and rewrites
-the lock.
+to the highest published version, replaces `vendor/<name>`, reinstalls the
+package's bins and module, drops links an older version installed, and rewrites
+the lock; a pinned requirement stays at its exact version. `remove <name>` takes
+a dependency out of `package.tdm`, rewrites the lock, and deletes the vendor
+tree, installed module and bin links of every package that is no longer
+required — including transitive packages that only the removed one needed.
 
 `verify` itself is still offline: it recomputes each `vendor/<name>` tree digest
 and refuses a tree that was edited after it was fetched. The only network call

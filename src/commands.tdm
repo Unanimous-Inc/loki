@@ -52,17 +52,17 @@ export fn ctxFor(opts: Options): Ctx {
     if (opts.locked) {
       throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
     }
-    const fresh = lock.resolve(root, lock.empty(root.catalog));
+    const fresh = lock.resolve(root, lock.empty(root.catalog), registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
   const current = lock.read(opts.dir);
-  const problem = lock.check(root, current);
+  const problem = lock.check(root, current, registry.catalogUrl(root));
   if (problem.length > 0) {
     if (opts.locked) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
-    const fresh = lock.resolve(root, current);
+    const fresh = lock.resolve(root, current, registry.catalogUrl(root));
     lock.write(opts.dir, fresh);
     return { root: root, locked: fresh, opts: opts };
   }
@@ -450,6 +450,21 @@ export fn installOne(prefix: string, pkg: string, dir: string, bins: string[], l
   }
 }
 
+// Removes every link in `<prefix>/bin` that points into `apps/<pkg>/`, so a
+// link left behind by an older version's `links` list is dropped too.
+fn uninstallLinksFor(prefix: string, pkg: string): void {
+  const binDir = u.join(prefix, "bin");
+  if (!fs.exists(binDir)) { return; }
+  const listing = fs.readdir(binDir, { withTypes: true });
+  const into = "../apps/" + pkg + "/";
+  for (const name of listing.names) {
+    const path = u.join(binDir, name);
+    let existing = "";
+    try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+    if (existing.length > 0 && existing.indexOf(into) === 0) { fs.unlink(path); }
+  }
+}
+
 export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: string[]): void {
   for (const name of installedNames(pkg, bins, links)) {
     const path = u.join(prefix, "bin/" + name);
@@ -458,6 +473,7 @@ export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: strin
     if (existing.length > 0) { fs.unlink(path); continue; }
     if (fs.exists(path)) { fs.unlink(path); }
   }
+  uninstallLinksFor(prefix, pkg);
   const apps = u.join(prefix, "apps/" + pkg);
   if (fs.exists(apps)) { fs.rm(apps, { recursive: true, force: true }); }
 }
@@ -605,14 +621,128 @@ fn withModules(ctx: Ctx, run: string): string {
   return "";
 }
 
+fn lockHasPackage(l: Lock, name: string): boolean {
+  for (const p of l.packages) {
+    if (p.name === name) { return true; }
+  }
+  return false;
+}
+
+fn lockHasPath(l: Lock, name: string): boolean {
+  for (const p of l.paths) {
+    if (p.name === name) { return true; }
+  }
+  return false;
+}
+
+fn sameStrings(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) { return false; }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) { return false; }
+  }
+  return true;
+}
+
+fn removeInstalled(ctx: Ctx, pkg: string, bins: string[], links: string[]): void {
+  const root = installRoot(ctx);
+  uninstallOne(root.binRoot, pkg, bins, links);
+  uninstallModule(root, pkg);
+}
+
+// Removes vendor trees, installed modules and bin links for packages and path
+// dependencies that are in `from` and not in `to`.
+fn pruneDiff(ctx: Ctx, from: Lock, to: Lock): void {
+  for (const p of from.packages) {
+    if (lockHasPackage(to, p.name)) { continue; }
+    removeInstalled(ctx, p.name, p.bins, p.links);
+    const vdir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
+  }
+  for (const p of from.paths) {
+    if (lockHasPath(to, p.name)) { continue; }
+    let bins: string[] = [];
+    let links: string[] = [];
+    try {
+      const dep = mf.load(p.dir);
+      bins = dep.bins;
+      links = dep.links;
+    } catch (e) {
+      bins = [];
+      links = [];
+    }
+    removeInstalled(ctx, p.name, bins, links);
+  }
+}
+
+// Installs bins and modules for path dependencies and registry packages that
+// are new in `fresh` compared with `previous`.
+fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
+  const root = installRoot(ctx);
+  for (const p of fresh.paths) {
+    if (lockHasPath(previous, p.name)) { continue; }
+    const dep = mf.load(p.dir);
+    if (dep.bins.length > 0) { installOne(root.binRoot, dep.name, dep.dir, dep.bins, dep.links); }
+    installModule(root, dep);
+  }
+  for (const p of fresh.packages) {
+    let old = "";
+    for (const q of previous.packages) { if (q.name === p.name) { old = q.version; } }
+    if (old === p.version) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+}
+
+// Reinstalls bins and modules for packages whose version or bin lists moved,
+// drops links an older version installed, and removes packages that the
+// refreshed resolution no longer needs.
+fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
+  const root = installRoot(ctx);
+  for (const p of previous.packages) {
+    let found = false;
+    let nextVersion = "";
+    let nextBins: string[] = [];
+    let nextLinks: string[] = [];
+    for (const q of fresh.packages) {
+      if (q.name === p.name) { found = true; nextVersion = q.version; nextBins = q.bins; nextLinks = q.links; }
+    }
+    if (!found) {
+      removeInstalled(ctx, p.name, p.bins, p.links);
+      const vdir = u.join(ctx.root.dir, "vendor/" + p.name);
+      if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
+      continue;
+    }
+    if (nextVersion === p.version && sameStrings(p.bins, nextBins) && sameStrings(p.links, nextLinks)) { continue; }
+    uninstallOne(root.binRoot, p.name, p.bins, p.links);
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (nextBins.length > 0) { installOne(root.binRoot, p.name, dir, nextBins, nextLinks); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+  for (const p of fresh.packages) {
+    if (lockHasPackage(previous, p.name)) { continue; }
+    const dir = u.join(ctx.root.dir, "vendor/" + p.name);
+    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
+  }
+}
+
 export fn install(ctx: Ctx): number {
   const previous = ctx.locked;
   if (ctx.opts.locked) {
-    const problem = lock.check(ctx.root, previous);
+    if (!lock.exists(ctx.opts.dir)) {
+      throw new Error("--locked was given but loki.lock is missing; run `loki install` first");
+    }
+    const problem = lock.check(ctx.root, previous, registry.catalogUrl(ctx.root));
     if (problem.length > 0) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
-    u.eline("     loki.lock is up to date with " + ctx.root.name);
+    registry.installLocked(ctx.root, previous);
+    const installed = ctx;
+    installed.locked = previous;
+    withBins(installed, "install");
+    withModules(installed, "install");
+    u.eline("     Installed " + String(previous.packages.length) + " locked package(s) from loki.lock");
     return 0;
   }
   const fresh = registry.resolve(ctx.root, previous, false);
@@ -623,6 +753,7 @@ export fn install(ctx: Ctx): number {
   } else {
     u.eline("     loki.lock is up to date with " + ctx.root.name);
   }
+  pruneDiff(ctx, previous, fresh);
   const installed = ctx;
   installed.locked = fresh;
   withBins(installed, "install");
@@ -696,9 +827,15 @@ fn registryAdd(ctx: Ctx, arg: string): number {
     : catalog.pickExact(cat, name, asked);
   const requires = ctx.root.requires.slice();
   requires.push(mf.req(name, asked.length === 0 ? entry.version : asked));
+  const next = mf.withRequiresList(ctx.root, requires);
+  const fresh = registry.resolve(next, ctx.locked, false);
+  try {
+    installChanged(ctx, ctx.locked, fresh);
+  } catch (e) {
+    pruneDiff(ctx, fresh, ctx.locked);
+    throw e;
+  }
   fs.writeFile(ctx.root.file, withRequires(ctx.root, requires));
-  const reread = mf.load(ctx.root.dir);
-  const fresh = registry.resolve(reread, ctx.locked, false);
   lock.write(ctx.root.dir, fresh);
   const said = asked === "rolling" ? "rolling (resolved " + entry.version + ")" : entry.version;
   u.eline("     Added " + name + " " + said + " from " + cat.source);
@@ -723,9 +860,17 @@ export fn add(ctx: Ctx, arg: string): number {
   const deps = ctx.root.deps.slice();
   deps.push(arg);
   deps.sort();
+  const depDirs: string[] = [];
+  for (const d of deps) { depDirs.push(u.abs(d, ctx.root.dir)); }
+  const next = mf.withDepsList(ctx.root, deps, depDirs);
+  const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
+  try {
+    installChanged(ctx, ctx.locked, fresh);
+  } catch (e) {
+    pruneDiff(ctx, fresh, ctx.locked);
+    throw e;
+  }
   fs.writeFile(ctx.root.file, withDeps(ctx.root, deps));
-  const reread = mf.load(ctx.root.dir);
-  const fresh = lock.resolve(reread, ctx.locked);
   lock.write(ctx.root.dir, fresh);
   u.eline("     Added " + dep.name + " (" + arg + ")");
   return 0;
@@ -735,67 +880,47 @@ export fn remove(ctx: Ctx, name: string): number {
   if (name.length === 0) {
     throw new Error("loki remove needs the name of a dependency");
   }
-  const keep: string[] = [];
-  let found = false;
-  for (let i = 0; i < ctx.root.deps.length; i++) {
+  let pathIndex = -1;
+  for (let i = 0; i < ctx.root.depDirs.length; i++) {
     const dep = mf.load(ctx.root.depDirs[i]);
-    if (dep.name === name) { found = true; continue; }
-    keep.push(ctx.root.deps[i]);
+    if (dep.name === name) { pathIndex = i; break; }
   }
-  if (!found) {
-    let required = false;
-    const keepReq: Req[] = [];
-    for (const r of ctx.root.requires) {
-      if (r.name === name) { required = true; continue; }
-      keepReq.push(r);
+  if (pathIndex >= 0) {
+    const keep: string[] = [];
+    for (let i = 0; i < ctx.root.deps.length; i++) {
+      if (i !== pathIndex) { keep.push(ctx.root.deps[i]); }
     }
-    if (!required) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
-    for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
-      const dep = mf.load(ctx.root.depDirs[i]);
-      if (dep.name === name) {
-        uninstallOne(installRoot(ctx).binRoot, name, dep.bins, dep.links);
-        uninstallModule(installRoot(ctx), name);
-      }
-    }
-    for (const p of ctx.locked.packages) {
-      if (p.name === name) {
-        uninstallOne(installRoot(ctx).binRoot, name, p.bins, p.links);
-        uninstallModule(installRoot(ctx), name);
-      }
-    }
-    fs.writeFile(ctx.root.file, withRequires(ctx.root, keepReq));
-    const vdir = u.join(ctx.root.dir, "vendor/" + name);
-    if (fs.exists(vdir)) { fs.rm(vdir, { recursive: true, force: true }); }
-    const reread = mf.load(ctx.root.dir);
-    const fresh = registry.resolve(reread, ctx.locked, false);
+    const depDirs: string[] = [];
+    for (const d of keep) { depDirs.push(u.abs(d, ctx.root.dir)); }
+    const next = mf.withDepsList(ctx.root, keep, depDirs);
+    const fresh = lock.resolve(next, ctx.locked, registry.catalogUrl(ctx.root));
+    fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
     lock.write(ctx.root.dir, fresh);
+    pruneDiff(ctx, ctx.locked, fresh);
     u.eline("     Removed " + name);
     return 0;
   }
-  for (let i = 0; i < ctx.root.depDirs.length; i = i + 1) {
-    const dep = mf.load(ctx.root.depDirs[i]);
-    if (dep.name === name) {
-      uninstallOne(installRoot(ctx).binRoot, name, dep.bins, dep.links);
-      uninstallModule(installRoot(ctx), name);
-    }
+  let required = false;
+  const keepReq: Req[] = [];
+  for (const r of ctx.root.requires) {
+    if (r.name === name) { required = true; continue; }
+    keepReq.push(r);
   }
-  for (const p of ctx.locked.packages) {
-    if (p.name === name) {
-      uninstallOne(installRoot(ctx).binRoot, name, p.bins, p.links);
-      uninstallModule(installRoot(ctx), name);
-    }
-  }
-  fs.writeFile(ctx.root.file, withDeps(ctx.root, keep));
-  const reread = mf.load(ctx.root.dir);
-  const fresh = lock.resolve(reread, ctx.locked);
+  if (!required) { throw new Error("loki remove: " + name + " is not a dependency of " + ctx.root.name); }
+  const next = mf.withRequiresList(ctx.root, keepReq);
+  const fresh = registry.resolve(next, ctx.locked, false);
+  fs.writeFile(ctx.root.file, withRequires(ctx.root, keepReq));
   lock.write(ctx.root.dir, fresh);
+  pruneDiff(ctx, ctx.locked, fresh);
   u.eline("     Removed " + name);
   return 0;
 }
 
 export fn update(ctx: Ctx): number {
-  const fresh = registry.resolve(ctx.root, ctx.locked, true);
+  const previous = ctx.locked;
+  const fresh = registry.resolve(ctx.root, previous, true);
   const written = lock.write(ctx.opts.dir, fresh);
+  refreshInstalled(ctx, previous, fresh);
   if (written) {
     u.eline("     Updated loki.lock: " + String(fresh.paths.length) + " path dependency(ies), "
       + String(fresh.packages.length) + " locked package(s)");

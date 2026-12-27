@@ -90,6 +90,83 @@ const reread = parse(text, "loki.lock");
 assert(field(reread.root, "package").items.length === 2);
 assert(lock.render(lock.empty(""))[0] === "l");
 
+// --- lock.check and lock.resolve ------------------------------------------
+
+const emptyDoc = parse("", "package.tdm");
+
+fn manifestFor(requires: mf.Req[], catalog: string, depDirs: string[]): mf.Manifest {
+  return {
+    dir: "/tmp/loki-unit", file: "/tmp/loki-unit/package.tdm", name: "app", entry: "src/main.tdm",
+    compiler: "", catalog: catalog, source: "", deps: [], depDirs: depDirs,
+    requires: requires, targets: [], scripts: [], profiles: ["dev"], flags: [[]],
+    bins: [], links: [], text: "", doc: emptyDoc,
+  };
+}
+
+const goodLock = lock.empty("https://cat.example/index.tdm");
+goodLock.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+goodLock.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
+const goodManifest = manifestFor([mf.req("a", "0.1.0")], "https://cat.example/index.tdm", []);
+assert(lock.check(goodManifest, goodLock, "https://cat.example/index.tdm") === "", "a reachable transitive lock checks clean");
+
+let catProblem = lock.check(manifestFor([mf.req("a", "0.1.0")], "https://other.example/index.tdm", []), goodLock, "https://other.example/index.tdm");
+assert(contains(catProblem, "catalog"), catProblem);
+
+let missingRoot = lock.check(manifestFor([mf.req("a", "0.1.0"), mf.req("c", "0.1.0")], "https://cat.example/index.tdm", []), goodLock, "https://cat.example/index.tdm");
+assert(contains(missingRoot, "c 0.1.0 is required in package.tdm but not locked"), missingRoot);
+
+const noB = lock.empty("https://cat.example/index.tdm");
+noB.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+let missingTransitive = lock.check(manifestFor([mf.req("a", "0.1.0")], "https://cat.example/index.tdm", []), noB, "https://cat.example/index.tdm");
+assert(contains(missingTransitive, "a requires b 0.1.0 but it is not locked"), missingTransitive);
+
+const wrongB = lock.empty("https://cat.example/index.tdm");
+wrongB.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+wrongB.packages.push(lock.locked("b", "0.2.0", "https://x/b.tgz", "bb", "tb", []));
+let wrongTransitive = lock.check(manifestFor([mf.req("a", "0.1.0")], "https://cat.example/index.tdm", []), wrongB, "https://cat.example/index.tdm");
+assert(contains(wrongTransitive, "a requires b 0.1.0 but 0.2.0 is locked"), wrongTransitive);
+
+const orphan = lock.empty("https://cat.example/index.tdm");
+orphan.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", []));
+orphan.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
+let orphanProblem = lock.check(manifestFor([mf.req("a", "0.1.0")], "https://cat.example/index.tdm", []), orphan, "https://cat.example/index.tdm");
+assert(contains(orphanProblem, "b is locked but nothing requires it"), orphanProblem);
+
+const pathManifest = manifestFor([], "", ["examples/workspace/geometry"]);
+let pathProblem = lock.check(pathManifest, lock.empty(""), "");
+assert(contains(pathProblem, "the path dependency geometry is not in loki.lock"), pathProblem);
+const pathLock = lock.empty("");
+pathLock.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
+assert(lock.check(pathManifest, pathLock, "") === "", "a marked path dependency checks clean");
+let extraPath = lock.check(manifestFor([], "", []), pathLock, "");
+assert(contains(extraPath, "geometry is locked as a path dependency but is not in deps"), extraPath);
+
+const prev = lock.empty("https://cat.example/index.tdm");
+prev.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+prev.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
+const resolved = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), prev, "https://cat.example/index.tdm");
+assert(resolved.packages.length === 2, "resolve keeps the transitive package");
+assert(lock.has(resolved, "b"), "resolve keeps b");
+assert(resolved.catalog === "https://cat.example/index.tdm", "resolve records the effective catalog when the manifest names none");
+assert(lock.check(manifestFor([mf.req("a", "0.1.0")], "", []), resolved, "https://cat.example/index.tdm") === "", "the resolved lock checks clean");
+
+const withOrphan = lock.empty("https://cat.example/index.tdm");
+withOrphan.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", []));
+withOrphan.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
+const dropped = lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), withOrphan, "https://cat.example/index.tdm");
+assert(dropped.packages.length === 1 && lock.has(dropped, "a") && !lock.has(dropped, "b"), "resolve drops an unreachable package");
+
+let missingResolve = "";
+try { lock.resolve(manifestFor([mf.req("a", "0.1.0")], "", []), noB, "https://cat.example/index.tdm"); } catch (e) { missingResolve = String(e); }
+assert(contains(missingResolve, "b 0.1.0 is required but not locked"), missingResolve);
+
+const conflictPrev = lock.empty("https://cat.example/index.tdm");
+conflictPrev.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+conflictPrev.packages.push(lock.locked("b", "0.2.0", "https://x/b.tgz", "bb", "tb", []));
+let conflict = "";
+try { lock.resolve(manifestFor([mf.req("b", "0.2.0"), mf.req("a", "0.1.0")], "", []), conflictPrev, "https://cat.example/index.tdm"); } catch (e) { conflict = String(e); }
+assert(contains(conflict, "b 0.1.0 is required but 0.2.0 is locked"), conflict);
+
 // --- source slugs ---------------------------------------------------------
 
 assert(mf.splitSource("Unanimous-Inc/packages").length === 2);
@@ -197,4 +274,4 @@ try { tc.requireSupported("4.11.0"); } catch (e) { oldErr = String(e); }
 assert(contains(oldErr, "older than the 4.12.0") && contains(oldErr, "loki tandem use"), oldErr);
 assert(tc.requireSupported("4.13.0") === undefined);
 
-println("data: " + String(63) + " assertions ok");
+println("data: " + String(79) + " assertions ok");
