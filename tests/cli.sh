@@ -1386,6 +1386,146 @@ else
   bad "why orphan gave status $status" "$out"
 fi
 
+# --------------------------------------------------------------------- lint
+
+mkclean() {
+  dir=$1
+  mkdir -p "$dir/src"
+  printf 'export fn hi(): string { return "hi"; }\n' > "$dir/src/lib.tdm"
+  cat > "$dir/package.tdm" <<'PKG'
+name = "clean"
+entry = "src/lib.tdm"
+source = "octocat/clean"
+compiler = "4.12.0"
+catalog = "https://example.invalid/index.tdm"
+deps = []
+require = [{ name = "hello", version = "0.1.0" }]
+targets = [
+  { name = "lib", kind = "library", roots = ["src"] },
+]
+profiles = [
+  { name = "dev", flags = ["-O0"] },
+]
+scripts = [
+  { name = "hi", run = "echo hi" },
+]
+bin = ["bin/tool"]
+links = ["tool-alt"]
+PKG
+}
+
+mkclean "$work/lint-clean"
+out=$(cd "$work/lint-clean" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^lint: package.tdm is clean$'; then
+  ok "lint passes a clean manifest"
+else
+  bad "lint on a clean manifest gave status $status" "$out"
+fi
+
+mkclean "$work/lint-nosource"
+sed -i '/^source = /d' "$work/lint-nosource/package.tdm"
+out=$(cd "$work/lint-nosource" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'warning: no source; loki publish will refuse' \
+   && printf '%s' "$out" | grep -q '^lint: 0 error(s), 1 warning(s) in package.tdm$'; then
+  ok "lint warns about a missing source without failing"
+else
+  bad "lint without source gave status $status" "$out"
+fi
+
+mkclean "$work/lint-unknown"
+printf 'foo = "bar"\n' >> "$work/lint-unknown/package.tdm"
+out=$(cd "$work/lint-unknown" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "error: unknown key 'foo'"; then
+  ok "lint refuses an unknown key by name"
+else
+  bad "lint with an unknown key gave status $status" "$out"
+fi
+
+mkclean "$work/lint-values"
+sed -i 's|^compiler = .*|compiler = "latest"|; s|^catalog = .*|catalog = "ftp://x"|' "$work/lint-values/package.tdm"
+out=$(cd "$work/lint-values" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "error: compiler must be X.Y.Z, got 'latest'" \
+   && printf '%s' "$out" | grep -q "error: catalog must be an http(s) URL, got 'ftp://x'"; then
+  ok "lint checks the compiler version and catalog URL shapes"
+else
+  bad "lint with bad compiler/catalog gave status $status" "$out"
+fi
+
+mkclean "$work/lint-entry"
+sed -i 's|^entry = .*|entry = "src/missing.tdm"|' "$work/lint-entry/package.tdm"
+out=$(cd "$work/lint-entry" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'error: entry src/missing.tdm is not a file'; then
+  ok "lint names an entry file that is not there"
+else
+  bad "lint with a missing entry gave status $status" "$out"
+fi
+
+mkdir -p "$work/lint-empty"
+out=$(cd "$work/lint-empty" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'error: no package.tdm in'; then
+  ok "lint names a directory with no package.tdm"
+else
+  bad "lint outside a package gave status $status" "$out"
+fi
+
+mkdir -p "$work/lint-syntax"
+printf 'name = "bad"\nsources [1]\n' > "$work/lint-syntax/package.tdm"
+out=$(cd "$work/lint-syntax" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "expected '='"; then
+  ok "lint reports a manifest syntax error"
+else
+  bad "lint with a syntax error gave status $status" "$out"
+fi
+
+mkclean "$work/lint-deps"
+sed -i 's|^deps = .*|deps = "x"|' "$work/lint-deps/package.tdm"
+out=$(cd "$work/lint-deps" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'error: deps must be an array of strings'; then
+  ok "lint refuses a deps value that is not an array"
+else
+  bad "lint with deps not an array gave status $status" "$out"
+fi
+
+mkclean "$work/lint-depmissing"
+sed -i 's|^deps = .*|deps = ["../nope"]|' "$work/lint-depmissing/package.tdm"
+out=$(cd "$work/lint-depmissing" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "dependency '../nope' resolves to" \
+   && printf '%s' "$out" | grep -q 'which has no package.tdm'; then
+  ok "lint names a path dependency with no package.tdm"
+else
+  bad "lint with a missing path dependency gave status $status" "$out"
+fi
+
+mkclean "$work/lint-depbare"
+sed -i 's|^deps = .*|deps = ["nope"]|' "$work/lint-depbare/package.tdm"
+out=$(cd "$work/lint-depbare" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "dependency 'nope' is not installed"; then
+  ok "lint names a bare dependency that is not installed"
+else
+  bad "lint with a missing bare dependency gave status $status" "$out"
+fi
+
+mkclean "$work/lint-require"
+sed -i 's|^require = .*|require = [{ name = "a", version = "0.1.0" }, { name = "a", version = "latest" }]|' "$work/lint-require/package.tdm"
+out=$(cd "$work/lint-require" && "$loki" lint 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "error: two requirements are named 'a'" \
+   && printf '%s' "$out" | grep -q "error: a has version 'latest'"; then
+  ok "lint refuses duplicate requirements and a bad version"
+else
+  bad "lint with bad requirements gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
