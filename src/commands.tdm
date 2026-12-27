@@ -385,7 +385,7 @@ export fn whyCmd(opts: Options): number {
   for (const r of root.requires) {
     if (r.name === name) {
       u.line(root.name + " requires " + r.name + " " + r.version);
-      u.eline("loki: " + name + " is required in package.tdm but is not in loki.lock; run `loki install`");
+      u.eline("loki: " + name + " " + r.version + " is required in package.tdm but is not in loki.lock; run `loki install`");
       return 1;
     }
   }
