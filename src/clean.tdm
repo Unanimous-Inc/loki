@@ -6,14 +6,16 @@
 export interface Plan {
   build: boolean;
   profile: string;
+  pkg: string;
+  target: string;
   farm: boolean;
 }
 
 export fn plan(profile: string, profileGiven: boolean, buildExists: boolean, farmExists: boolean): Plan {
   if (profileGiven) {
-    return { build: buildExists, profile: profile, farm: false };
+    return { build: buildExists, profile: profile, pkg: "", target: "", farm: false };
   }
-  return { build: buildExists, profile: "", farm: farmExists };
+  return { build: buildExists, profile: "", pkg: "", target: "", farm: farmExists };
 }
 
 export fn nothing(p: Plan): boolean {
