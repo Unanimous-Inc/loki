@@ -530,6 +530,42 @@ else
   bad "script -- --flag gave status $status" "$out"
 fi
 
+out=$(cd "$work/scriptapp" && "$loki" script where 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$work/scriptapp" ]; then
+  ok "script runs in the package directory"
+else
+  bad "script working directory gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script fail -- x 2>&1)
+status=$?
+if [ "$status" -eq 7 ] && [ -z "$out" ]; then
+  ok "script returns the command's exit status"
+else
+  bad "script exit status gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script multi -- x 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$(printf 'first\nx')" ]; then
+  ok "script keeps a multi-command run string intact when arguments are passed"
+else
+  bad "script multi-command run gave status $status" "$out"
+fi
+
+mkdir -p "$work/noscripts/src"
+printf 'name = "noscripts"\nloki = "loki.toon"\n' > "$work/noscripts/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/noscripts/loki.toon"
+printf 'println("noscripts");\n' > "$work/noscripts/src/main.tdm"
+out=$(cd "$work/noscripts" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'defines no scripts'; then
+  ok "script names a package with no scripts"
+else
+  bad "script with no scripts gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
