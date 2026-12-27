@@ -1204,15 +1204,18 @@ export async fn doctor(opts: Options): number {
   if (!mf.exists(dir)) {
     checks.push(doc.check("package", false, "no package.tdm in " + dir));
   } else {
-    let root: any = null;
+    let loaded = false;
     try {
-      root = mf.load(dir);
-    } catch (e) {
-      checks.push(doc.check("package", false, doc.reason(e)));
-    }
-    if (root !== null) {
+      const root = mf.load(dir);
+      loaded = true;
       checks.push(doc.check("package", true, root.name + " in " + root.dir));
       await doctorProject(root, opts, checks);
+    } catch (e) {
+      if (!loaded) {
+        checks.push(doc.check("package", false, doc.reason(e)));
+      } else {
+        throw e;
+      }
     }
   }
 
