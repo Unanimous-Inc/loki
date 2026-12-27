@@ -9,6 +9,7 @@ import * as publish from "./publish.tdm";
 import * as lock from "./lock.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as update from "./update.tdm";
+import * as offline from "./offline.tdm";
 import * as u from "./util.tdm";
 import { BUILD } from "./stamp.tdm";
 
@@ -71,6 +72,7 @@ fn usage(): void {
   u.line("  --target <name>   build one target");
   u.line("  -j, --jobs <n>    units to build at once (default: one per core)");
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
+  u.line("  --offline         use loki.lock and the store only: skip the rolling check and refuse network commands");
   u.line("  --dry-run         with publish: print the tarball, sha256 and lines; send nothing");
   u.line("  --check           with fmt: exit 1 when loki.toon is not canonical; write nothing");
   u.line("  --stdout          with fmt: print the canonical loki.toon; write nothing");
@@ -98,6 +100,7 @@ fn defaults(): cmd.Options {
     jobs: cores,
     target: "",
     locked: false,
+    offline: false,
     force: false,
     verbose: false,
     compiler: "tandem",
@@ -151,6 +154,7 @@ async fn main(): f64 {
     }
     if (word === "-v" || word === "--verbose") { opts.verbose = true; continue; }
     if (word === "--locked") { opts.locked = true; continue; }
+    if (word === "--offline") { opts.offline = true; continue; }
     if (word === "--dry-run") { opts.dryRun = true; continue; }
     if (word === "--check") { opts.check = true; continue; }
     if (word === "--stdout") { opts.stdout = true; continue; }
@@ -189,10 +193,14 @@ async fn main(): f64 {
   if (command.length === 0) { usage(); return 0; }
   if (command === "help") { usage(); return 0; }
 
-  if (command === "update" || command === "upgrade") { return update.run(BUILD, opts.force, opts.words); }
+  if (command === "update" || command === "upgrade") {
+    if (opts.offline) { throw new Error(offline.updateRefused(command)); }
+    return update.run(BUILD, opts.force, opts.words);
+  }
 
-  // Rolling: an outdated binary answers no command but `update`.
-  update.requireCurrent(BUILD);
+  // Rolling: an outdated binary answers no command but `update`. An offline
+  // command cannot reach the release site, so it does not ask.
+  if (!opts.offline) { update.requireCurrent(BUILD); }
 
   if (command === "store") { return cmd.store(opts.words); }
   if (command === "search") { return cmd.searchCmd(opts.dir, opts.words); }

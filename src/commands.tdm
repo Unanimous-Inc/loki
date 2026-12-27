@@ -33,6 +33,7 @@ export interface Options {
   jobs: f64;
   target: string;
   locked: boolean;
+  offline: boolean; // `--offline`: use loki.lock and the store, never the network
   force: boolean;
   verbose: boolean;
   compiler: string;
