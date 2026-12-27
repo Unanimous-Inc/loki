@@ -13,6 +13,7 @@ import { Lock } from "./lock.tdm";
 import { Pair } from "./util.tdm";
 import * as mf from "./manifest.tdm";
 import * as lock from "./lock.tdm";
+import * as store from "./store.tdm";
 import * as u from "./util.tdm";
 
 export interface Pkg {
@@ -163,7 +164,8 @@ fn librarySources(p: Manifest): string[] {
 
 // Loads the root package and everything it depends on, dependencies first.
 // Path dependencies come from `deps`; a locked registry package is taken from
-// `vendor/<name>` when it is installed, and named when it is not.
+// the shared store (`~/.loki/store/<sha256>/`) after its tree digest is checked
+// against the lock.
 export fn closure(root: Manifest, locked: Lock): Pkg[] {
   const order: Pkg[] = [];
   const seen: string[] = [];
@@ -190,15 +192,14 @@ fn visit(m: Manifest, locked: Lock, order: Pkg[], seen: string[], visiting: stri
   }
   if (m.name === top) {
     for (const p of locked.packages) {
-      const dir = u.join(m.dir, "vendor/" + p.name);
-      if (!mf.exists(dir)) {
-        throw new Error(p.name + " " + p.version + " is locked but vendor/" + p.name
-          + " is not installed, and this build cannot fetch it");
-      }
+      const problem = store.check(p.name, p.version, p.sha256, p.tree);
+      if (problem.length > 0) { throw new Error(problem); }
+      const dir = store.entryDir(p.sha256);
       const dep = mf.load(dir);
       deps.push(dep.name);
       visit(dep, locked, order, seen, visiting, top);
     }
+  }
   }
   visiting.pop();
   seen.push(m.name);

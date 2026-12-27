@@ -14,27 +14,28 @@ export interface BuildCtx {
   root: mf.Manifest;
   locked: lock.Lock;
   profile: string;
-  jobs: number;
+  jobs: f64;
   verbose: boolean;
   force: boolean;
   compiler: string;
+  prefix: string;   // LOKI_PREFIX for the compiler: the project's .loki link farm
 }
 
 export interface UnitResult {
   key: string;
   status: string;   // "ok" | "failed" | "skipped"
-  code: number;
+  code: f64;
   out: string;
   err: string;
-  ms: number;
+  ms: f64;
 }
 
 export interface Outcome {
-  total: number;
-  rebuilt: number;
-  cached: number;
-  failed: number;
-  skipped: number;
+  total: f64;
+  rebuilt: f64;
+  cached: f64;
+  failed: f64;
+  skipped: f64;
   results: UnitResult[];
 }
 
@@ -153,12 +154,12 @@ fn nextReady(pending: Unit[], status: u.Table): Unit {
 // Runs the stale units: `jobs` at a time, each one's output buffered until it
 // finishes, dependents held back, and one failure stopping everything that has
 // not started while the units already running finish.
-export async fn execute(ctx: BuildCtx, units: Unit[], jobs: number): Outcome {
+export async fn execute(ctx: BuildCtx, units: Unit[], jobs: f64): Outcome {
   const status = new u.Table();
   const outBuf = new u.Table();
   const errBuf = new u.Table();
   const runningKeys: string[] = [];
-  const runningPids: number[] = [];
+  const runningPids: f64[] = [];
   const started = new u.Table();
   const results: UnitResult[] = [];
   for (const unit of units) {
@@ -183,7 +184,7 @@ export async fn execute(ctx: BuildCtx, units: Unit[], jobs: number): Outcome {
       u.eline(verb(unit.action) + " " + unit.label);
       let pid = 0;
       try {
-        pid = process.spawn(ctx.compiler, argsFor(unit), { cwd: unit.pkgDir });
+        pid = process.spawn(ctx.compiler, argsFor(unit), { cwd: unit.pkgDir, env: envFor(ctx.prefix) });
       } catch (e) {
         status.set(unit.key, "failed");
         const r = blank(unit);
@@ -261,6 +262,15 @@ export async fn execute(ctx: BuildCtx, units: Unit[], jobs: number): Outcome {
 fn verb(action: string): string {
   if (action === "check") { return "   Checking"; }
   return "   Compiling";
+}
+
+// The compiler resolves `import ... from "<name>"` through $LOKI_PREFIX/lib, so
+// every child gets the project's link farm while keeping the rest of loki's
+// environment.
+fn envFor(prefix: string): any {
+  const env: any = os.environ();
+  env["LOKI_PREFIX"] = prefix;
+  return env;
 }
 
 export fn argsFor(unit: Unit): string[] {
