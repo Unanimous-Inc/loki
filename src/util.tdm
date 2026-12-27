@@ -53,8 +53,11 @@ export fn lokiHome(): string {
   throw new Error("no loki home: set LOKI_HOME or HOME");
 }
 
-// The one global store every project shares: ~/.loki/store/<sha256>/.
+// The one global store every project shares: $LOKI_STORE, else
+// $LOKI_HOME/store, else ~/.loki/store.
 export fn storeRoot(): string {
+  const env = os.getenv("LOKI_STORE");
+  if (env !== undefined && env.length > 0) { return clean(env); }
   return join(lokiHome(), "store");
 }
 
