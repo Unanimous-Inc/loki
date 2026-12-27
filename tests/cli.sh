@@ -1655,6 +1655,100 @@ else
   bad "tree with an unlocked requirement gave status $status" "$out"
 fi
 
+mkdir -p "$work/treeapp/src"
+printf 'name = "treeapp"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/treeapp/package.tdm"
+printf 'println("treeapp");\n' > "$work/treeapp/src/main.tdm"
+cat > "$work/treeapp/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "base" {
+  version = "0.1.0"
+  url     = "https://x/base-0.1.0.tar.gz"
+  sha256  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  tree    = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  require = []
+}
+package "orphan" {
+  version = "0.1.0"
+  url     = "https://x/orphan-0.1.0.tar.gz"
+  sha256  = "1111111111111111111111111111111111111111111111111111111111111111"
+  tree    = "2222222222222222222222222222222222222222222222222222222222222222"
+  require = []
+}
+path "geometry" { path = "../ws/geometry" }
+EOF
+out=$(cd "$work/treeapp" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  a 0.1.0  direct$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive (seen)$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../ws/geometry$' \
+   && printf '%s' "$out" | grep -q '^orphan$' \
+   && printf '%s' "$out" | grep -q '^  orphan 0.1.0  orphan$'; then
+  ok "tree marks shared entries and orphans"
+else
+  bad "tree in treeapp gave status $status" "$out"
+fi
+
+mkdir -p "$work/treecycle/src"
+printf 'name = "treecycle"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }]\n' > "$work/treecycle/package.tdm"
+printf 'println("treecycle");\n' > "$work/treecycle/src/main.tdm"
+cat > "$work/treecycle/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "b", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "a", version = "0.1.0" }]
+}
+path "ghost" { path = "../ghost" }
+EOF
+out=$(cd "$work/treecycle" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^      a 0.1.0  transitive (cycle)$' \
+   && printf '%s' "$out" | grep -q '^  ghost  path ../ghost  orphan$'; then
+  ok "tree marks cycles and orphan path entries"
+else
+  bad "tree in treecycle gave status $status" "$out"
+fi
+
+mkdir -p "$work/treepath/src"
+printf 'name = "treepath"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\n' > "$work/treepath/package.tdm"
+printf 'println("treepath");\n' > "$work/treepath/src/main.tdm"
+printf 'lockfile = 1\ncatalog = ""\n' > "$work/treepath/loki.lock"
+out=$(cd "$work/treepath" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  geometry  path ../ws/geometry (not locked)$'; then
+  ok "tree marks a path dependency that is not locked"
+else
+  bad "tree in treepath gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
