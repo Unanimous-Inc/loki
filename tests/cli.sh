@@ -1604,6 +1604,41 @@ else
   bad "lint with no entry gave status $status" "$out"
 fi
 
+# --------------------------------------------------------------------- tree
+
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../geometry$' \
+   && printf '%s' "$out" | grep -q '^  units  path ../units$' \
+   && ! printf '%s' "$out" | grep -q '^orphan$'; then
+  ok "tree prints the root and its path dependencies"
+else
+  bad "tree in app gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  liba 0.1.0  direct$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../geometry$'; then
+  ok "tree marks direct and transitive registry entries"
+else
+  bad "tree with liba gave status $status" "$out"
+fi
+"$loki" remove liba >/dev/null 2>&1
+
+mv loki.lock loki.lock.hidden
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "tree names a missing loki.lock"
+else
+  bad "tree with no lock gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
