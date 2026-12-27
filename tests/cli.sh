@@ -47,13 +47,22 @@ if (cd "$work/bareprobe" && "$TANDEM" check main.tdm >/dev/null 2>&1); then
   bare_supported=1
 fi
 
+# Start a static file server with every inherited descriptor above stderr
+# closed, so a server left behind by a failed run cannot hold the caller's
+# flock (or any other fd) open.
+serve_dir() {
+  dir=$1
+  port=$2
+  ( cd "$dir" && exec python3 -c 'import os, sys; os.closerange(3, 1024); os.execvp(sys.executable, [sys.executable, "-m", "http.server", sys.argv[1], "--bind", "127.0.0.1"])' "$port" >/dev/null 2>&1 ) &
+}
+
 # Every command checks the rolling release against its own build stamp. Serve a
 # build.txt that names this binary's build; the update cases change it.
 rolling_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 mkdir -p "$work/rolling"
 build_id=$("$loki" --version | sed -n 's/.*(build \([^)]*\)).*/\1/p')
 printf '%s\n' "$build_id" > "$work/rolling/build.txt"
-( cd "$work/rolling" && python3 -m http.server "$rolling_port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+serve_dir "$work/rolling" "$rolling_port"
 rolling_pid=$!
 sleep 1
 export LOKI_UPDATE_SITE="http://127.0.0.1:$rolling_port"
@@ -84,6 +93,29 @@ rebuilt_in() {
 }
 
 ms_between() { echo $(( $2 - $1 )); }
+
+# A server started by this suite must not inherit the caller's lock fd: hold a
+# lock in a subshell, start a server the way the suite does, let the holder
+# exit, and prove the lock is free while the server is still running.
+if command -v flock >/dev/null 2>&1; then
+  probe_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  lockfile="$work/server-lock"
+  (
+    exec 9>"$lockfile"
+    flock 9
+    serve_dir "$work/rolling" "$probe_port"
+    echo $! > "$work/probe.pid"
+  )
+  sleep 1
+  if flock -n "$lockfile" true 2>/dev/null; then
+    ok "the test server does not inherit the caller's lock fd"
+  else
+    bad "the test server inherited the caller's lock fd" "$(ls -l /proc/$(cat "$work/probe.pid")/fd 2>&1)"
+  fi
+  kill "$(cat "$work/probe.pid")" 2>/dev/null
+else
+  skip "the test server does not inherit the caller's lock fd" "flock is not installed"
+fi
 
 # ---------------------------------------------------------------- clean build
 
@@ -545,7 +577,7 @@ locked_version() {
 
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 mkrepo
-( cd "$work/repo" && python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) &
+serve_dir "$work/repo" "$port"
 server_pid=$!
 sleep 1
 printf 'catalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" >> package.tdm
