@@ -35,7 +35,7 @@ Dependency commands read and write the lockfile: `install`, `add <path>`,
 and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
 transitive, path and orphan entries. `loki search` and `loki info` read the
-catalog and its claims ledger; `loki store` shows the shared package cache and
+catalog and its claims ledger; `loki store` shows the shared package store and
 `loki store clean` empties it; `loki doctor` checks the compiler, store,
 package, path dependencies, lock, locked store trees, links, modules and
 catalog and exits non-zero when any check fails; `loki lint` checks
