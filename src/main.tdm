@@ -47,6 +47,7 @@ fn usage(): void {
   u.line("  doctor           check the compiler, store, links, catalog and lock consistency");
   u.line("  lint             check package.tdm and loki.toon for errors and publish hazards");
   u.line("  fmt              rewrite loki.toon in canonical TOON form (--check, --stdout)");
+  u.line("  audit            audit loki.lock, the store and installed links (--strict)");
   u.line("");
   u.line("Tandem versions");
   u.line("  tandem install <version|latest>  download and install a Tandem release into ~/.loki/tandem");
@@ -71,6 +72,7 @@ fn usage(): void {
   u.line("  --dry-run         with publish: print the tarball, sha256 and lines; send nothing");
   u.line("  --check           with fmt: exit 1 when loki.toon is not canonical; write nothing");
   u.line("  --stdout          with fmt: print the canonical loki.toon; write nothing");
+  u.line("  --strict          with audit: treat warnings as failures");
   u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
   u.line("  --global          install globally into $LOKI_PREFIX (default ~/.loki) instead of this project");
   u.line("                    (--use-experimental-global-install is the old spelling of --global)");
@@ -100,6 +102,7 @@ fn defaults(): cmd.Options {
     repo: "",
     check: false,
     stdout: false,
+    strict: false,
     rest: [],
     words: [],
   };
@@ -143,6 +146,7 @@ async fn main(): f64 {
     if (word === "--dry-run") { opts.dryRun = true; continue; }
     if (word === "--check") { opts.check = true; continue; }
     if (word === "--stdout") { opts.stdout = true; continue; }
+    if (word === "--strict") { opts.strict = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
     if (word === "--global" || word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
@@ -185,6 +189,7 @@ async fn main(): f64 {
   if (command === "doctor") { return await cmd.doctor(opts); }
   if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "fmt") { return cmd.fmtCmd(opts); }
+  if (command === "audit") { return cmd.auditCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }

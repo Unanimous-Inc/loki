@@ -110,6 +110,18 @@ export fn entries(rootDir: string): Entry[] {
   return out;
 }
 
+// Leftover staging entries (dot-prefixed) under the store root, sorted.
+export fn staging(rootDir: string): string[] {
+  const out: string[] = [];
+  if (!fs.exists(rootDir)) { return out; }
+  const listing = fs.readdir(rootDir, { withTypes: true });
+  for (const name of listing.names) {
+    if (name[0] === ".") { out.push(name); }
+  }
+  out.sort();
+  return out;
+}
+
 export fn clean(rootDir: string): f64 {
   const items = entries(rootDir);
   let removed = 0;

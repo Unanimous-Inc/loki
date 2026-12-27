@@ -15,6 +15,7 @@ import * as why from "./why.tdm";
 import * as tree from "./tree.tdm";
 import * as lint from "./lint.tdm";
 import * as fmt from "./fmt.tdm";
+import * as audit from "./audit.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -39,6 +40,7 @@ export interface Options {
   repo: string;     // `publish --repo owner/name`: the catalog repository
   check: boolean;   // `fmt --check`: exit 1 when the file is not canonical
   stdout: boolean;  // `fmt --stdout`: print the canonical bytes, write nothing
+  strict: boolean;  // `audit --strict`: treat warnings as failures
   rest: string[];   // arguments after `--`
   words: string[];  // positional arguments
 }
@@ -462,6 +464,83 @@ export fn lintCmd(opts: Options): f64 {
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
   u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
+  return 0;
+}
+
+// `loki audit`: an offline audit of the lockfile, the shared store and the
+// installed link farm. It reports every finding in one run and never resolves,
+// fetches or writes anything. A manifest that cannot load is a finding too, so
+// the command always answers in the audit format.
+export fn auditCmd(opts: Options): f64 {
+  try {
+    const root = mf.load(opts.dir);
+    return auditLoaded(root, opts);
+  } catch (e) {
+    const findings: audit.Finding[] = [audit.finding("error", "manifest", doc.reason(e))];
+    for (const line of audit.lines(findings)) { u.line(line); }
+    u.line(audit.summary(findings));
+    return 1;
+  }
+}
+
+fn auditLoaded(root: Manifest, opts: Options): f64 {
+  const findings: audit.Finding[] = [];
+  let current: Lock = lock.empty(root.catalog);
+  let haveLock = false;
+  if (!lock.exists(opts.dir)) {
+    findings.push(audit.finding("error", "lock-missing", "loki.lock is missing; run `loki install`"));
+  } else {
+    try {
+      current = lock.read(opts.dir);
+      haveLock = true;
+    } catch (e) {
+      findings.push(audit.finding("error", "lock-parse", doc.reason(e)));
+    }
+  }
+  if (haveLock) {
+    try {
+      if (lock.render(current) !== fs.readFile(lock.fileName(opts.dir))) {
+        findings.push(audit.finding("warning", "lock-format", "loki.lock is not in canonical form; run `loki install`"));
+      }
+    } catch (e) {
+      findings.push(audit.finding("error", "lock-parse", doc.reason(e)));
+    }
+    const entries = st.entries(st.root());
+    const staging = st.staging(st.root());
+    for (const f of audit.findings(root, current, registry.catalogUrl(root), entries, staging)) {
+      findings.push(f);
+    }
+  }
+  const ctx: Ctx = { root: root, locked: current, opts: opts };
+  const badLink = withBins(ctx, "verify");
+  if (badLink.length > 0) {
+    findings.push(audit.finding("error", "links", badLink));
+  }
+  const badMod = withModules(ctx, "verify");
+  if (badMod.length > 0) {
+    findings.push(audit.finding("error", "modules", badMod));
+  }
+  try {
+    const text = fs.readFile(root.toonFile);
+    try {
+      if (fmt.formatText(text) !== text) {
+        findings.push(audit.finding("warning", "format", "loki.toon is not canonical; run `loki fmt`"));
+      }
+    } catch (e) {
+      const reason = fmt.reason(e);
+      if (reason.indexOf("comment line") >= 0) {
+        findings.push(audit.finding("warning", "format", "loki.toon has comment lines; loki fmt will not rewrite it"));
+      } else {
+        findings.push(audit.finding("error", "format", reason));
+      }
+    }
+  } catch (e) {
+    findings.push(audit.finding("error", "format", doc.reason(e)));
+  }
+  for (const line of audit.lines(findings)) { u.line(line); }
+  u.line(audit.summary(findings));
+  if (audit.errors(findings) > 0) { return 1; }
+  if (opts.strict && audit.warnings(findings) > 0) { return 1; }
   return 0;
 }
 
