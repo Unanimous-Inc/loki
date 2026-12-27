@@ -1302,6 +1302,24 @@ else
   bad "publish without source gave status $status" "$out"
 fi
 
+# ------------------------------------------------------------ bare deps entries
+
+# A bare `deps` entry names an installed package, resolved the way the compiler
+# resolves a bare import: vendor/<name> beside the package upward, or the loki
+# prefix. This project's dependency sits in its own vendor directory.
+mkdir -p "$work/bareapp/vendor/greeter/src"
+printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareapp/vendor/greeter/package.tdm"
+printf 'export fn hi(): string { return "hi"; }\n' > "$work/bareapp/vendor/greeter/src/lib.tdm"
+printf 'name = "bareapp"\nentry = "main.tdm"\ndeps = ["greeter"]\n' > "$work/bareapp/package.tdm"
+printf 'import { hi } from "greeter";\nprintln(hi());\n' > "$work/bareapp/main.tdm"
+out=$(cd "$work/bareapp" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+  ok "a bare deps entry resolves through the loader path"
+else
+  bad "bare deps entry gave status $status" "$out"
+fi
+
 
 # ----------------------------------------------------------------- the result
 
