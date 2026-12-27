@@ -1,0 +1,37 @@
+// `loki outdated`: compare every locked package with the catalog's latest
+// published version. It reads the manifest and lock as they are and never
+// resolves or writes anything.
+
+import { Manifest } from "./manifest.tdm";
+import { Lock } from "./lock.tdm";
+import { Catalog } from "./catalog.tdm";
+import * as catalog from "./catalog.tdm";
+import * as mf from "./manifest.tdm";
+
+export interface Row {
+  name: string;
+  current: string;
+  latest: string;
+  scope: string; // "direct" | "transitive"
+  outdated: boolean;
+  missing: boolean;
+}
+
+fn directIndex(root: Manifest, name: string): f64 {
+  for (let i = 0; i < root.requires.length; i++) {
+    if (root.requires[i].name === name) { return i; }
+  }
+  return -1;
+}
+
+export fn rows(root: Manifest, l: Lock, cat: Catalog): Row[] {
+  const out: Row[] = [];
+  for (const p of l.packages) {
+    let scope = "transitive";
+    if (directIndex(root, p.name) >= 0) { scope = "direct"; }
+    const latest = catalog.pickLatest(cat, p.name).version;
+    const outdated = mf.compareVersions(p.version, latest) < 0;
+    out.push({ name: p.name, current: p.version, latest: latest, scope: scope, outdated: outdated, missing: false });
+  }
+  return out;
+}
