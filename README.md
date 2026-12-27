@@ -61,6 +61,10 @@ scripts = [
 ]
 ```
 
+A `deps` entry that is a bare name (`deps = ["redis"]`) is an installed package,
+resolved through the same search the compiler uses for a bare import: the loki
+prefix, then `vendor/<name>` and `<name>` from the package directory upward.
+
 ### Keys
 
 Every key loki reads, and nothing else — an unknown key is refused with its line
