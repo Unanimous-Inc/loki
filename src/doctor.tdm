@@ -36,3 +36,12 @@ export fn summary(checks: Check[]): string {
   return "doctor: " + String(bad) + " problem(s) in " + String(checks.length) + " check(s)";
 }
 
+// The first line of an error, without the "Error: " prefix, so a check detail
+// stays one line even when the runtime attaches a stack trace.
+export fn reason(e: any): string {
+  const text = String(e);
+  const nl = text.indexOf("\n");
+  const first = nl >= 0 ? text.slice(0, nl) : text;
+  if (first.indexOf("Error: ") === 0) { return first.slice(7); }
+  return first;
+}

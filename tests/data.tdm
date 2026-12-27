@@ -347,5 +347,7 @@ const docLines = doctor.lines(docChecks);
 assert(docLines.length === 2 && docLines[0] === "ok   compiler  4.13.0" && docLines[1] === "FAIL store  1 corrupt entry", docLines[0] + " | " + docLines[1]);
 assert(doctor.summary(docChecks) === "doctor: 1 problem(s) in 2 check(s)");
 assert(doctor.summary([doctor.check("compiler", true, "4.13.0")]) === "doctor: 1 check(s) ok");
+assert(doctor.reason(new Error("boom")) === "boom");
+assert(doctor.reason("http: Connection refused\n  at load (x.tdm:1:1)") === "http: Connection refused");
 
-println("data: " + String(115) + " assertions ok");
+println("data: " + String(117) + " assertions ok");
