@@ -605,6 +605,12 @@ else
   bad "install of regapp gave status $status" "$out"
 fi
 
+out=$(cd "$work/regapp" && "$loki" list 2>&1)
+if printf '%s' "$out" | grep -q 'hello 0.2.0 .* entry src/lib.tdm'; then
+  ok "list shows the entry a bare import of a locked package resolves to"
+else
+  bad "list of regapp did not name hello's entry" "$out"
+fi
 out=$(cd "$work/regapp" && "$loki" build 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
