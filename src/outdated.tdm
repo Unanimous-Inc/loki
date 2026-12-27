@@ -91,3 +91,17 @@ export fn summary(items: Row[]): string {
   if (o === 0) { return "outdated: " + String(m) + " package(s) missing from the catalog"; }
   return "outdated: " + String(o) + " package(s) outdated, " + String(m) + " missing from the catalog";
 }
+
+// The selected rows as a JSON array, for scripts. The exit status still says
+// whether anything is outdated or missing.
+export fn json(items: Row[], all: boolean): string {
+  const selected: any[] = [];
+  for (const r of items) {
+    if (!all && !r.outdated && !r.missing) { continue; }
+    selected.push({
+      name: r.name, current: r.current, latest: r.latest,
+      scope: r.scope, outdated: r.outdated, missing: r.missing,
+    });
+  }
+  return JSON.stringify(selected);
+}
