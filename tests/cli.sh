@@ -1091,6 +1091,32 @@ cp "$work/tool.toon.before" ../tool/loki.toon
 (cd ../tool && "$loki" install >/dev/null 2>&1)
 rm -f "$work/tool.toon.before"
 
+cp ../tool/loki.toon "$work/tool.toon.before"
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-locked-new/' ../tool/loki.toon
+out=$(cd ../tool && "$loki" install --locked 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L ../tool/.loki/bin/tool-locked-new ] \
+   && [ ! -e ../tool/.loki/bin/tool-alt ] && [ ! -L ../tool/.loki/bin/tool-alt ]; then
+  ok "install --locked replaces the root package's changed links"
+else
+  bad "install --locked link change gave status $status" "$out; $(ls -l ../tool/.loki/bin 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+(cd ../tool && "$loki" install >/dev/null 2>&1)
+
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-offline-new/' ../tool/loki.toon
+out=$(cd ../tool && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L ../tool/.loki/bin/tool-offline-new ] \
+   && [ ! -e ../tool/.loki/bin/tool-alt ] && [ ! -L ../tool/.loki/bin/tool-alt ]; then
+  ok "install --offline replaces the root package's changed links"
+else
+  bad "install --offline link change gave status $status" "$out; $(ls -l ../tool/.loki/bin 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+(cd ../tool && "$loki" install >/dev/null 2>&1)
+rm -f "$work/tool.toon.before"
+
 # ------------------------------------------------- hardening the store fetch
 
 evil="$work/evil"
