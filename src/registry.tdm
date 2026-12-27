@@ -11,6 +11,7 @@ import { Lock, Locked } from "./lock.tdm";
 import * as mf from "./manifest.tdm";
 import * as lock from "./lock.tdm";
 import * as catalog from "./catalog.tdm";
+import * as store from "./store.tdm";
 import * as u from "./util.tdm";
 
 export fn defaultCatalog(): string {
@@ -30,12 +31,26 @@ interface Staged {
 
 // Downloads `url`, checks the bytes against `sha256` before writing anything,
 // unpacks into `vendor/.unpack-<name>`, and checks the unpacked tree against
-// `expectedTree` when one is given. Nothing in `vendor/<name>` is touched
-// until `commit`; a failed resolution leaves the existing tree alone.
+// `expectedTree` when one is given. A verified entry in the content-addressed
+// store is copied instead of downloading, and a fresh unpack is added to the
+// store. Nothing in `vendor/<name>` is touched until `commit`; a failed
+// resolution leaves the existing tree alone.
 fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTree: string): Staged {
   const want = sha256.toLowerCase();
   if (!u.isSha256(want)) {
     throw new Error("loki.lock: " + name + " has no sha256 digest (got '" + sha256 + "')");
+  }
+  const vendor = u.join(rootDir, "vendor");
+  fs.mkdir(vendor, { recursive: true });
+  const staging = u.join(vendor, ".unpack-" + name);
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  let storeRoot = "";
+  try { storeRoot = store.root(); } catch (e) { storeRoot = ""; }
+  if (storeRoot.length > 0) {
+    const cached = store.materialize(storeRoot, want, expectedTree, staging);
+    if (cached.length > 0) {
+      return { name: name, dir: staging, tree: cached };
+    }
   }
   let res: any = null;
   try {
@@ -53,11 +68,7 @@ fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTre
     throw new Error("checksum mismatch for " + name + ": catalog says " + want + ", downloaded bytes hash to "
       + got + " — nothing was written to vendor/" + name);
   }
-  const vendor = u.join(rootDir, "vendor");
-  fs.mkdir(vendor, { recursive: true });
   const tarPath = u.join(vendor, ".download-" + name + ".tar.gz");
-  const staging = u.join(vendor, ".unpack-" + name);
-  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
   fs.writeFile(tarPath, body);
   let tree = "";
   try {
