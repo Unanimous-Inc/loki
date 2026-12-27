@@ -500,10 +500,23 @@ export fn initCmd(opts: Options): f64 {
     throw new Error("loki init: cannot derive a package name from " + opts.dir + "; pass a name");
   }
   const p = init.plan(target, name, opts.lib ? "library" : "binary");
-  fs.mkdir(u.join(target, "src"), { recursive: true });
-  fs.writeFile(u.join(target, "package.tdm"), p.packageTdm);
-  fs.writeFile(u.join(target, "loki.toon"), p.lokiToon);
-  fs.writeFile(u.join(target, p.sourceFile), p.sourceText);
+  if (fs.exists(target) && !fs.stat(target).isDirectory) {
+    throw new Error("loki init: " + target + " is not a directory");
+  }
+  const pkgFile = u.join(target, "package.tdm");
+  const toonFile = u.join(target, "loki.toon");
+  const srcFile = u.join(target, p.sourceFile);
+  if (fs.exists(pkgFile)) { throw new Error("loki init: " + pkgFile + " already exists; refusing to overwrite"); }
+  if (fs.exists(toonFile)) { throw new Error("loki init: " + toonFile + " already exists; refusing to overwrite"); }
+  if (fs.exists(srcFile)) { throw new Error("loki init: " + srcFile + " already exists; refusing to overwrite"); }
+  const srcDir = u.join(target, "src");
+  if (fs.exists(srcDir) && !fs.stat(srcDir).isDirectory) {
+    throw new Error("loki init: " + srcDir + " is not a directory");
+  }
+  fs.mkdir(srcDir, { recursive: true });
+  fs.writeFile(pkgFile, p.packageTdm);
+  fs.writeFile(toonFile, p.lokiToon);
+  fs.writeFile(srcFile, p.sourceText);
   u.eline("     created " + name + " in " + target);
   return 0;
 }
