@@ -821,17 +821,21 @@ $ loki publish 0.2.0
 Opened Unanimous-Inc/packages pull request: https://github.com/Unanimous-Inc/packages/pull/…
 ```
 
-It tars `package.tdm`, `loki.toon`, `src/` and `tests/` at the top level, computes the
-sha256, and — signed in through `gh auth login` (GitHub's device flow) — forks
+It tars `package.tdm`, `loki.toon`, `src/` and `tests/` at the top level, checks
+the archive's listing with the same rule `install` uses (no absolute path, `..`,
+symlink, hard link or special entry, and the top-level `package.tdm` and
+`loki.toon` present), computes the sha256, and — signed in through `gh auth
+login` (GitHub's device flow) — forks
 `Unanimous-Inc/packages` if needed, commits the tarball to `dist/`, the index
 line to `index.tdm` and (for a new name) the claim `<name> <owner>/<repo>` to
 `claims.tdm` on a branch of the fork, and opens the pull request with the hash
 and `source` filled in. `--repo owner/name` names another catalog; `--dry-run`
 stops after the hash and leaves the tarball in a temporary directory.
 
-It refuses a version already in the index, a manifest without `source`, and a
-name claimed by a different repository (moving a name is an explicit transfer
-pull request). The catalog's CI recomputes the sha256 over the committed
+It refuses a version already in the index, a version that disagrees with the
+`version` in `package.tdm`, a tarball that would fail the install checks, a
+manifest without `source`, and a name claimed by a different repository (moving
+a name is an explicit transfer pull request). The catalog's CI recomputes the sha256 over the committed
 tarball and verifies the pull request author owns `source`; `Unanimous-Inc/packages`
 `docs/publishing.md` is the full rule.
 

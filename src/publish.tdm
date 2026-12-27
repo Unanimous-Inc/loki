@@ -203,6 +203,9 @@ export fn run(root: Manifest, opts: PublishOpts): f64 {
   if (!validVersion(version)) {
     throw new Error("loki publish: version must be X.Y.Z, got '" + version + "'");
   }
+  if (root.version.length > 0 && root.version !== version) {
+    throw new Error("loki publish: version " + version + " does not match package.tdm's version " + root.version);
+  }
   if (!safeName(root.name)) {
     throw new Error("loki publish: package name '" + root.name + "' cannot be a catalog name");
   }
@@ -226,6 +229,29 @@ export fn run(root: Manifest, opts: PublishOpts): f64 {
   if (tar.code !== 0) {
     fs.rm(work, { recursive: true, force: true });
     throw new Error("loki publish: tar failed: " + tar.err.trim());
+  }
+  try {
+    u.checkTar(tarPath, root.name + " " + version, dir);
+    const listing = u.capture("tar", ["-tzf", tarPath], dir);
+    if (listing.code !== 0) {
+      throw new Error("cannot read the tarball for " + root.name + ": " + listing.err.trim());
+    }
+    let hasManifest = false;
+    let hasToon = false;
+    for (const raw of listing.out.split("\n")) {
+      const entry = raw.trim();
+      if (entry === "package.tdm") { hasManifest = true; }
+      if (entry === toonName) { hasToon = true; }
+    }
+    if (!hasManifest) {
+      throw new Error("loki publish: the tarball for " + root.name + " has no package.tdm at its top level");
+    }
+    if (fs.exists(root.toonFile) && !hasToon) {
+      throw new Error("loki publish: the tarball for " + root.name + " has no " + toonName + " at its top level");
+    }
+  } catch (e) {
+    fs.rm(work, { recursive: true, force: true });
+    throw e;
   }
   const sha = u.digestFile(tarPath);
   const url = "https://raw.githubusercontent.com/" + repo + "/main/dist/" + distName;

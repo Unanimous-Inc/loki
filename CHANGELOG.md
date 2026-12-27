@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `loki publish` checks the tarball it built with the install tar-listing
+  rule (no links, special entries or escaping paths, with top-level
+  `package.tdm` and `loki.toon`) and refuses a version that disagrees with
+  `package.tdm`'s `version` before sending anything; the command is exercised
+  end to end by installing its published tarball into a clean store and by
+  refusing a tampered catalog digest.
 - `loki clean` removes `build/` and `.loki/` (bin links, app binaries and
   module shims) while leaving `loki.lock`, `loki.toon` and the shared store
   untouched; `loki clean --profile <name>` removes only `build/<name>` and
