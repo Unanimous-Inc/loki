@@ -22,9 +22,17 @@ export fn catalogUrl(m: Manifest): string {
   return defaultCatalog();
 }
 
-// Downloads `url`, checks the bytes against `sha256` before writing anything
-// to `vendor/<name>`, unpacks them, and returns the unpacked tree's digest.
-export fn fetch(rootDir: string, name: string, url: string, sha256: string): string {
+interface Staged {
+  name: string;
+  dir: string;
+  tree: string;
+}
+
+// Downloads `url`, checks the bytes against `sha256` before writing anything,
+// unpacks into `vendor/.unpack-<name>`, and checks the unpacked tree against
+// `expectedTree` when one is given. Nothing in `vendor/<name>` is touched
+// until `commit`; a failed resolution leaves the existing tree alone.
+fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTree: string): Staged {
   const want = sha256.toLowerCase();
   if (!u.isSha256(want)) {
     throw new Error("loki.lock: " + name + " has no sha256 digest (got '" + sha256 + "')");
@@ -51,6 +59,7 @@ export fn fetch(rootDir: string, name: string, url: string, sha256: string): str
   const staging = u.join(vendor, ".unpack-" + name);
   if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
   fs.writeFile(tarPath, body);
+  let tree = "";
   try {
     u.checkTar(tarPath, name, rootDir);
     fs.mkdir(staging, { recursive: true });
@@ -61,16 +70,47 @@ export fn fetch(rootDir: string, name: string, url: string, sha256: string): str
     if (!fs.exists(u.join(staging, "package.tdm"))) {
       throw new Error("could not unpack " + name + ": the tarball has no package.tdm at its top level");
     }
-    const dest = u.join(vendor, name);
-    if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
-    fs.rename(staging, dest);
+    tree = lock.treeDigest(staging);
+    if (expectedTree.length > 0 && tree !== expectedTree) {
+      throw new Error("the unpacked tree for " + name + " does not match loki.lock: expected " + expectedTree
+        + ", got " + tree + " — vendor/" + name + " was left untouched");
+    }
   } catch (e) {
     if (fs.exists(tarPath)) { fs.unlink(tarPath); }
     if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
     throw e;
   }
   fs.unlink(tarPath);
-  return lock.treeDigest(u.join(vendor, name));
+  return { name: name, dir: staging, tree: tree };
+}
+
+// Moves a staged tree into `vendor/<name>`, keeping the old tree aside until
+// the rename succeeds so a failure cannot leave the package missing.
+fn commit(rootDir: string, name: string, staging: string): void {
+  const vendor = u.join(rootDir, "vendor");
+  const dest = u.join(vendor, name);
+  const backup = u.join(vendor, ".old-" + name);
+  if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
+  if (fs.exists(dest)) { fs.rename(dest, backup); }
+  try {
+    fs.rename(staging, dest);
+  } catch (e) {
+    if (fs.exists(backup)) { fs.rename(backup, dest); }
+    throw e;
+  }
+  if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
+}
+
+// Downloads `url`, checks the bytes against `sha256` before writing anything
+// to `vendor/<name>`, unpacks them into a staging directory, and only then
+// swaps the tree into place. When `expectedTree` is non-empty the unpacked
+// tree must hash to it before the existing `vendor/<name>` is touched, so a
+// re-fetch of a locked package cannot silently replace a verified tree with a
+// different one. Returns the unpacked tree's digest.
+export fn fetch(rootDir: string, name: string, url: string, sha256: string, expectedTree: string): string {
+  const s = stage(rootDir, name, url, sha256, expectedTree);
+  commit(rootDir, s.name, s.dir);
+  return s.tree;
 }
 
 interface Want {
@@ -133,12 +173,13 @@ export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
     }
     const vendored = u.join(root.dir, "vendor/" + want.name);
     let tree = "";
-    const reusable = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase()
-      && fs.exists(u.join(vendored, "package.tdm")) && lock.treeDigest(vendored) === prev.tree;
+    const sameArtifact = prevHas && prev.version === version && prev.sha256 === digest.toLowerCase();
+    const reusable = sameArtifact && fs.exists(u.join(vendored, "package.tdm"))
+      && lock.treeDigest(vendored) === prev.tree;
     if (reusable) {
       tree = prev.tree;
     } else {
-      tree = fetch(root.dir, want.name, src, digest);
+      tree = fetch(root.dir, want.name, src, digest, sameArtifact ? prev.tree : "");
     }
     const dep = mf.load(vendored);
     const bare = lock.locked(want.name, version, src, digest.toLowerCase(), tree, dep.requires);
