@@ -679,6 +679,24 @@ else
   bad "clean left build or .loki behind (status $status)" "$out; $(ls -la "$work/ws/cleanapp" 2>&1)"
 fi
 
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed .loki' \
+   && [ ! -d "$work/ws/cleanapp/.loki" ] && [ ! -d "$work/ws/cleanapp/build" ]; then
+  ok "clean removes .loki when build is already gone"
+else
+  bad "clean with only .loki gave status $status" "$out; $(ls -la "$work/ws/cleanapp" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean'; then
+  ok "clean reports nothing when build and .loki are both absent"
+else
+  bad "clean with nothing gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
