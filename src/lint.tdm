@@ -98,3 +98,92 @@ fn seenName(seen: string[], name: string): boolean {
   }
   return false;
 }
+
+fn lintDoc(dir: string, doc: Doc, text: string): Finding[] {
+  const out: Finding[] = [];
+  const root = doc.root;
+
+  for (const entry of doc.entries) {
+    if (!knownKey(entry.key)) {
+      out.push(finding("error", lineAt(text, entry.value.start), "unknown key '" + entry.key
+        + "' (name, entry, deps, require, compiler, catalog, source, targets, scripts, profiles, bin, links)"));
+    }
+  }
+
+  const nameNode = field(root, "name");
+  const name = strOf(nameNode, "");
+  if (name.length === 0) {
+    out.push(finding("error", 1, "a package needs a name"));
+  } else if (!safeName(name)) {
+    out.push(finding("warning", lineAt(text, nameNode.start), "name '" + name + "' cannot be a catalog name; loki publish will refuse"));
+  }
+
+  const entryNode = field(root, "entry");
+  if (entryNode.kind === "none") {
+    out.push(finding("error", 1, (name.length > 0 ? name : "a package") + " declares no entry — a bare import of \""
+      + (name.length > 0 ? name : "this package") + "\" has nothing to resolve to; add `entry = \"src/lib.tdm\"`"));
+  } else {
+    const entry = strOf(entryNode, "");
+    if (entry.length === 0) {
+      out.push(finding("error", lineAt(text, entryNode.start), "entry is empty; name the module a bare import resolves to"));
+    } else if (!fs.exists(u.join(dir, entry))) {
+      out.push(finding("error", lineAt(text, entryNode.start), "entry " + entry + " is not a file in " + dir));
+    }
+  }
+
+  const sourceNode = field(root, "source");
+  if (sourceNode.kind === "none") {
+    out.push(finding("warning", 1, "no source; loki publish will refuse (add source = \"owner/repo\")"));
+  } else {
+    const source = strOf(sourceNode, "");
+    if (source.length === 0) {
+      out.push(finding("warning", lineAt(text, sourceNode.start), "source is empty; loki publish will refuse"));
+    } else if (mf.splitSource(source).length !== 2) {
+      out.push(finding("error", lineAt(text, sourceNode.start), "source must be a GitHub repository as \"owner/repo\", got '" + source + "'"));
+    }
+  }
+
+  const compilerNode = field(root, "compiler");
+  if (compilerNode.kind !== "none") {
+    const compiler = strOf(compilerNode, "");
+    if (compiler.length > 0 && !mf.isVersion(compiler)) {
+      out.push(finding("error", lineAt(text, compilerNode.start), "compiler must be X.Y.Z, got '" + compiler + "'"));
+    }
+  }
+
+  const catalogNode = field(root, "catalog");
+  if (catalogNode.kind !== "none") {
+    const catalog = strOf(catalogNode, "");
+    if (catalog.length > 0 && !isUrl(catalog)) {
+      out.push(finding("error", lineAt(text, catalogNode.start), "catalog must be an http(s) URL, got '" + catalog + "'"));
+    }
+  }
+
+
+  if (out.length === 0) {
+    try {
+      mf.load(dir);
+    } catch (e) {
+      out.push(finding("error", 0, reason(e)));
+    }
+  }
+  return out;
+}
+
+export fn lintDir(dir: string): Finding[] {
+  const out: Finding[] = [];
+  const file = mf.fileFor(dir);
+  if (!fs.exists(file)) {
+    out.push(finding("error", 0, "no package.tdm in " + dir));
+    return out;
+  }
+  const text = fs.readFile(file);
+  let doc: Doc = data.parse("", file);
+  try {
+    doc = data.parseFile(file);
+  } catch (e) {
+    out.push(finding("error", 0, reason(e)));
+    return out;
+  }
+  return lintDoc(dir, doc, text);
+}
