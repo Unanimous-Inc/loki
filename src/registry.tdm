@@ -92,6 +92,9 @@ fn stage(rootDir: string, name: string, url: string, sha256: string, expectedTre
     throw e;
   }
   fs.unlink(tarPath);
+  if (storeRoot.length > 0) {
+    try { store.put(storeRoot, want, staging, tree); } catch (e) { /* the store is a cache; a failed write must not fail the install */ }
+  }
   return { name: name, dir: staging, tree: tree };
 }
 
