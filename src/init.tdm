@@ -1,0 +1,35 @@
+// `loki init`: the files a new package starts with. The plan is pure so the
+// templates can be unit-tested without touching the filesystem.
+
+import * as mf from "./manifest.tdm";
+
+export interface Plan {
+  dir: string;
+  name: string;
+  kind: string;        // "binary" | "library"
+  packageTdm: string;
+  lokiToon: string;
+  sourceFile: string;  // relative to dir
+  sourceText: string;
+}
+
+export fn plan(dir: string, name: string): Plan {
+  if (!mf.isPackageName(name)) {
+    throw new Error("loki init: '" + name + "' is not a package name (use letters, digits, '-', '_' or '.')");
+  }
+  const packageTdm = "name = \"" + name + "\"\nversion = \"0.1.0\"\ncompiler = \"4.12.0\"\nloki = \"loki.toon\"\n";
+  const o: any = {};
+  o.entry = "src/main.tdm";
+  o.deps = [];
+  const t: any = { name: name, kind: "binary", sources: ["src/main.tdm"], roots: ["src"] };
+  o.targets = [t];
+  o.profiles = [{ name: "dev", flags: ["-O0"] }, { name: "release", flags: ["-O3"] }];
+  const lokiToon = TOON.stringify(o) + "\n";
+  const sourceText = "println(\"hello from " + name + "\");\n";
+  const p: Plan = {
+    dir: dir, name: name, kind: "binary",
+    packageTdm: packageTdm, lokiToon: lokiToon,
+    sourceFile: "src/main.tdm", sourceText: sourceText,
+  };
+  return p;
+}
