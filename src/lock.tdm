@@ -262,11 +262,24 @@ export fn satisfies(want: string, have: string): boolean {
 
 // Build the lock a manifest implies. Locked entries are carried over verbatim
 // when they still satisfy the requirement (exactly, when pinned; any resolved
-// version, when rolling), which is what makes the build deterministic and
-// offline; a requirement this build cannot place is named, not guessed.
+// version, when rolling), and their own `require` edges are carried with them,
+// which is what makes the build deterministic and offline; a requirement this
+// build cannot place is named, not guessed.
 export fn resolve(m: Manifest, previous: Lock): Lock {
-  const lock = empty(m.catalog);
-  for (const r of m.requires) {
+  const lock = empty(m.catalog.length > 0 ? m.catalog : previous.catalog);
+  const queue: Req[] = [];
+  for (const r of m.requires) { queue.push(r); }
+  let pos = 0;
+  while (pos < queue.length) {
+    const r = queue[pos];
+    pos = pos + 1;
+    if (has(lock, r.name)) {
+      const have = find(lock, r.name);
+      if (!satisfies(r.version, have.version)) {
+        throw new Error("loki.lock: " + r.name + " " + r.version + " is required but " + have.version + " is locked");
+      }
+      continue;
+    }
     if (!has(previous, r.name)) {
       throw new Error("loki.lock: " + r.name + " " + r.version
         + " is required but not locked, and this build cannot resolve a registry package"
@@ -283,6 +296,7 @@ export fn resolve(m: Manifest, previous: Lock): Lock {
       entry = withBins(lockedItem, dep.bins, dep.links);
     }
     lock.packages.push(entry);
+    for (const r2 of entry.requires) { queue.push(r2); }
   }
   for (let i = 0; i < m.deps.length; i++) {
     const dir = m.depDirs[i];
