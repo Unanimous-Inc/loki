@@ -1447,9 +1447,13 @@ async fn catalogDetail(url: string): string {
   return String(cat.entries.length) + " entries at " + cat.source;
 }
 
-async fn doctorCatalog(root: Manifest, checks: doc.Check[]): f64 {
+async fn doctorCatalog(root: Manifest, checks: doc.Check[], offlineMode: boolean): f64 {
   if (root.requires.length === 0 && root.catalog.length === 0) {
     checks.push(doc.check("catalog", true, "no registry requirements"));
+    return 0;
+  }
+  if (offlineMode) {
+    checks.push(doc.check("catalog", true, "skipped (--offline)"));
     return 0;
   }
   try {
@@ -1509,7 +1513,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): f64 
   const ctx: Ctx = { root: root, locked: current, opts: opts };
   doctorLinks(ctx, depManifests, checks);
   doctorModules(ctx, depManifests, checks);
-  await doctorCatalog(root, checks);
+  await doctorCatalog(root, checks, opts.offline);
   return 0;
 }
 
