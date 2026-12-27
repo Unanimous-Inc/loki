@@ -188,15 +188,17 @@ fn visit(m: Manifest, locked: Lock, order: Pkg[], seen: string[], visiting: stri
     deps.push(dep.name);
     visit(dep, locked, order, seen, visiting, top);
   }
-  for (const p of locked.packages) {
-    const dir = u.join(m.dir, "vendor/" + p.name);
-    if (!mf.exists(dir)) {
-      throw new Error(p.name + " " + p.version + " is locked but vendor/" + p.name
-        + " is not installed, and this build cannot fetch it");
+  if (m.name === top) {
+    for (const p of locked.packages) {
+      const dir = u.join(m.dir, "vendor/" + p.name);
+      if (!mf.exists(dir)) {
+        throw new Error(p.name + " " + p.version + " is locked but vendor/" + p.name
+          + " is not installed, and this build cannot fetch it");
+      }
+      const dep = mf.load(dir);
+      deps.push(dep.name);
+      visit(dep, locked, order, seen, visiting, top);
     }
-    const dep = mf.load(dir);
-    deps.push(dep.name);
-    visit(dep, locked, order, seen, visiting, top);
   }
   visiting.pop();
   seen.push(m.name);
