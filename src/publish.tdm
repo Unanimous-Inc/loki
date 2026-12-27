@@ -89,7 +89,7 @@ fn blob(fork: string, content: string, cwd: string): string {
 }
 
 fn send(root: Manifest, dir: string, repo: string, version: string, distName: string, tarPath: string,
-        sha: string, indexLine: string, claimLine: string, work: string): number {
+        sha: string, indexLine: string, claimLine: string, work: string): f64 {
   const cwd = dir;
   const auth = gh(["auth", "status"], cwd);
   if (auth.code !== 0) {
@@ -190,7 +190,7 @@ fn send(root: Manifest, dir: string, repo: string, version: string, distName: st
   return 0;
 }
 
-export fn run(root: Manifest, opts: PublishOpts): number {
+export fn run(root: Manifest, opts: PublishOpts): f64 {
   const repo = opts.repo.length > 0 ? opts.repo : defaultRepo();
   const parts = repo.split("/");
   if (parts.length !== 2 || parts[0].length === 0 || parts[1].length === 0) {
@@ -218,6 +218,8 @@ export fn run(root: Manifest, opts: PublishOpts): number {
   const distName = root.name + "-" + version + ".tar.gz";
   const tarPath = u.join(work, distName);
   const tarArgs: string[] = ["-czf", tarPath, "-C", dir, "package.tdm"];
+  const toonName = u.base(root.toonFile);
+  if (fs.exists(root.toonFile)) { tarArgs.push(toonName); }
   if (fs.exists(u.join(dir, "src"))) { tarArgs.push("src"); }
   if (fs.exists(u.join(dir, "tests"))) { tarArgs.push("tests"); }
   const tar = u.capture("tar", tarArgs, dir);
