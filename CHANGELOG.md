@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `loki audit` reports every lock, store, link and reproducibility finding in
+  one offline run, with `--strict` to fail on warnings.
 - `loki fmt` rewrites `loki.toon` in canonical TOON form, with `--check` for CI
   and `--stdout` for editors; a file with comment lines is refused rather than
   silently losing them.
