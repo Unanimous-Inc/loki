@@ -1251,6 +1251,64 @@ else
   bad "doctor with a broken compiler gave status $status" "$out"
 fi
 
+# ---------------------------------------------------------------------- why
+
+out=$("$loki" why app 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app is this project'; then
+  ok "why names the root package as this project"
+else
+  bad "why app gave status $status" "$out"
+fi
+
+out=$("$loki" why geometry 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app deps includes ../geometry$' \
+   && printf '%s' "$out" | grep -q '^geometry is a path dependency at ../geometry'; then
+  ok "why explains a path dependency from deps and the lock"
+else
+  bad "why geometry gave status $status" "$out"
+fi
+
+out=$("$loki" why 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'needs a package name'; then
+  ok "why with no name says what it needs"
+else
+  bad "why with no name gave status $status" "$out"
+fi
+
+out=$("$loki" why nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'nope is not in loki.lock'; then
+  ok "why refuses a name that is not in the lock"
+else
+  bad "why nope gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+out=$("$loki" why liba 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app requires liba 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^liba 0.1.0 is locked from http://' \
+   && printf '%s' "$out" | grep -q '^  sha256 ' && printf '%s' "$out" | grep -q '^  tree   '; then
+  ok "why shows a direct requirement and the lock entry that pulls it in"
+else
+  bad "why liba gave status $status" "$out"
+fi
+
+out=$("$loki" why base 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app requires liba 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^liba 0.1.0 requires base 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^base 0.1.0 is locked from http://'; then
+  ok "why shows the chain to a transitive package"
+else
+  bad "why base gave status $status" "$out"
+fi
+
+"$loki" remove liba >/dev/null 2>&1
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
@@ -1330,7 +1388,7 @@ else
   bad "the updated binary was not current (status $status)" "$out"
 fi
 
-# -------------------------------------------------- Tandem versions: the manager
+# -------------------------------------------------- Tandem versions: the manager# -------------------------------------------------- Tandem versions: the manager
 
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ttarget=linux-x86_64 ;;
