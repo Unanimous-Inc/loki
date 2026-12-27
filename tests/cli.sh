@@ -3899,6 +3899,18 @@ else
   bad "tampered published digest gave status $status" "$out"
 fi
 
+mkdir -p "$work/pubver/src"
+printf 'name = "pubver"\nversion = "0.1.0"\nsource = "octocat/pubver"\nloki = "loki.toon"\n' > "$work/pubver/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/pubver/loki.toon"
+printf 'export fn versioned(): string { return "v"; }\n' > "$work/pubver/src/lib.tdm"
+out=$(cd "$work/pubver" && "$loki" publish 0.2.0 --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "does not match package.tdm's version 0.1.0"; then
+  ok "publish refuses a version that disagrees with package.tdm"
+else
+  bad "publish version mismatch gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------ bare deps entries
 
 # A bare `deps` entry names an installed package, resolved the way the compiler
