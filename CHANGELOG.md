@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `loki script <name> [args...]` passes arguments after the script name, and
+  anything after `--`, to `sh -c` as positional parameters (`$1`, `$@`) without
+  rewriting the command string.
 - `loki install` reconciles installed links and app binaries when a locked
   package's version, `bin` or `links` list changes, or when a path dependency's
   or the root package's `bin`/`links` changes, instead of leaving stale names
