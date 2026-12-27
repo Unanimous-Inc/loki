@@ -27,6 +27,7 @@ loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
 loki lint             # check package.tdm and loki.toon for errors and publish hazards
 loki fmt              # rewrite loki.toon in canonical TOON form (--check, --stdout)
+loki audit            # audit loki.lock, the store and installed links (--strict)
 loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
@@ -41,14 +42,16 @@ catalog and its claims ledger; `loki store` shows the shared package store and
 package, path dependencies, lock, locked store trees, links, modules and
 catalog and exits non-zero when any check fails; `loki lint` checks
 `package.tdm` and `loki.toon` for errors and publish hazards without resolving
-or building; `loki fmt` rewrites `loki.toon` in canonical TOON form.
+or building; `loki fmt` rewrites `loki.toon` in canonical TOON form; `loki audit`
+reports every lock, store, link and reproducibility finding in one offline run.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
 `install --locked` installs from the lock alone), `--force` (rebuild even when
 current), `-v` (a unit's output when it succeeds), `--global` (install into
 `$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
-accepted), `--check` / `--stdout` (with `fmt`).
+accepted), `--check` / `--stdout` (with `fmt`), `--strict` (with `audit`:
+treat warnings as failures).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -586,6 +589,41 @@ named by the project, or the default, is reachable when the project has
 registry requirements or names a catalog). A missing lock skips the locked
 check; a missing package skips every project check. `loki doctor` does not
 resolve or write anything.
+
+## Auditing the lock and store
+
+`loki audit` is an offline audit of `loki.lock`, the shared store, the
+installed link farm and the manifest's reproducibility. It never resolves,
+fetches or writes anything, reports every finding it can in one run with a
+stable code, and exits 1 when there is an error; warnings alone exit 0 unless
+`--strict` is given:
+
+```
+$ loki audit
+warning: url-insecure: hello 0.2.0 url is not https: http://127.0.0.1:8080/hello-0.2.0.tar.gz
+warning: rolling: gizmo is rolling (locked 0.2.0); a rolling dependency can change under a build
+warning: path: geometry is a path dependency at ../geometry; its tree is not verified
+audit: 0 error(s), 3 warning(s)
+```
+
+It checks:
+
+- **lock consistency** — catalog mismatch, every direct and transitive
+  requirement present and satisfied, no locked package that nothing requires,
+  and path markers that match `deps`;
+- **digest and URL shapes** — `X.Y.Z` versions, 64-hex `sha256` and `tree`
+  digests, a url on every package, and a warning for a non-https url;
+- **store integrity** — every locked package has a verifying store entry whose
+  tree matches the lock, corrupt entries are named, and unreferenced entries or
+  leftover staging directories are warnings;
+- **reproducibility** — rolling requirements, path dependencies whose trees
+  cannot be verified, and locked packages whose own requirements roll;
+- **installed links and modules** — every declared binary link and module shim
+  resolves;
+- **manifest form** — a warning when `loki.toon` is not canonical (`loki fmt`),
+  or has comment lines that `loki fmt` will not rewrite.
+
+`loki audit --strict` fails on warnings too, so CI can require a clean audit.
 
 ## Rolling release: there is no old loki
 
