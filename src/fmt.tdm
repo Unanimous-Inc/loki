@@ -1,0 +1,47 @@
+// `loki fmt`: rewrite loki.toon in canonical TOON form through
+// TOON.stringify, without changing what the document means. Comments are not
+// part of the TOON value model, so a file with comment lines is refused rather
+// than silently losing them.
+
+export interface Result {
+  file: string;
+  before: string;
+  after: string;
+  changed: boolean;
+}
+
+export fn reason(e: any): string {
+  const text = String(e);
+  const nl = text.indexOf("\n");
+  const first = nl >= 0 ? text.slice(0, nl) : text;
+  if (first.indexOf("Error: ") === 0) { return first.slice(7); }
+  return first;
+}
+
+// Number of comment lines: a line whose first non-space character is `#`.
+export fn comments(text: string): f64 {
+  let n = 0;
+  for (const line of text.split("\n")) {
+    let i = 0;
+    while (i < line.length && (line[i] === " " || line[i] === "\t")) { i = i + 1; }
+    if (i < line.length && line[i] === "#") { n = n + 1; }
+  }
+  return n;
+}
+
+// The canonical bytes for a loki.toon document: TOON.stringify plus one
+// trailing newline. Throws when the document has comments or does not parse.
+export fn formatText(text: string): string {
+  const n = comments(text);
+  if (n > 0) {
+    throw new Error("has " + String(n) + " comment line(s); loki fmt rewrites through TOON.stringify and would drop them");
+  }
+  const tok: any = TOON.parse(text);
+  return TOON.stringify(tok) + "\n";
+}
+
+export fn formatFile(file: string): Result {
+  const before = fs.readFile(file);
+  const after = formatText(before);
+  return { file: file, before: before, after: after, changed: before !== after };
+}
