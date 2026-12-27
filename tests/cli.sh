@@ -765,6 +765,15 @@ else
   bad "clean --target tests gave status $status" "$out; $(find "$work/ws/app/build" -maxdepth 4 -type d 2>&1)"
 fi
 
+out=$(cd "$work/ws/app" && "$loki" clean --target nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no target named 'nope'" \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target refuses an unknown target and removes nothing"
+else
+  bad "clean --target nope gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
