@@ -575,6 +575,7 @@ mkrepo() {
   chmod +x "$work/repo/toolpkg2/bin/toolpkg"
   ( cd "$work/repo" && tar -czf toolpkg-0.2.0.tar.gz -C toolpkg2 package.tdm loki.toon src bin )
   mkpkg "$work/repo/twobin1" twobin src/lib.tdm
+  printf 'export fn twobin(): string { return "twobin"; }\n' > "$work/repo/twobin1/src/lib.tdm"
   printf 'bin[2]: bin/one,bin/two\n' >> "$work/repo/twobin1/loki.toon"
   mkdir -p "$work/repo/twobin1/bin"
   printf '#!/bin/sh\necho twobin one\n' > "$work/repo/twobin1/bin/one"
@@ -582,6 +583,7 @@ mkrepo() {
   chmod +x "$work/repo/twobin1/bin/one" "$work/repo/twobin1/bin/two"
   ( cd "$work/repo" && tar -czf twobin-0.1.0.tar.gz -C twobin1 package.tdm loki.toon src bin )
   mkpkg "$work/repo/twobin2" twobin src/lib.tdm
+  printf 'export fn twobin(): string { return "twobin"; }\n' > "$work/repo/twobin2/src/lib.tdm"
   printf 'bin[1]: bin/one\n' >> "$work/repo/twobin2/loki.toon"
   mkdir -p "$work/repo/twobin2/bin"
   printf '#!/bin/sh\necho twobin one two\n' > "$work/repo/twobin2/bin/one"
