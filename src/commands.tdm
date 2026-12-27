@@ -1002,6 +1002,42 @@ export fn infoCmd(dir: string, words: string[]): number {
   return 0;
 }
 
+fn doctorVendor(root: Manifest, current: Lock, checks: doc.Check[]): void {
+  if (current.packages.length === 0) {
+    checks.push(doc.check("vendor", true, "no locked packages"));
+    return;
+  }
+  let missing = 0;
+  let tampered = 0;
+  let firstMissing = "";
+  let firstTampered = "";
+  for (const p of current.packages) {
+    const vdir = u.join(root.dir, "vendor/" + p.name);
+    if (!fs.exists(vdir)) {
+      missing = missing + 1;
+      if (firstMissing.length === 0) { firstMissing = p.name; }
+      continue;
+    }
+    let digest = "";
+    try {
+      digest = lock.treeDigest(vdir);
+    } catch (e) {
+      digest = "";
+    }
+    if (digest !== p.tree) {
+      tampered = tampered + 1;
+      if (firstTampered.length === 0) { firstTampered = p.name; }
+    }
+  }
+  if (missing > 0) {
+    checks.push(doc.check("vendor", false, String(missing) + " locked package(s) missing from vendor/ (first: " + firstMissing + "); run `loki install`"));
+  } else if (tampered > 0) {
+    checks.push(doc.check("vendor", false, String(tampered) + " vendor tree(s) do not match the lock (first: " + firstTampered + "); run `loki install`"));
+  } else {
+    checks.push(doc.check("vendor", true, String(current.packages.length) + " locked tree(s) match loki.lock"));
+  }
+}
+
 async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): number {
   const depManifests: Manifest[] = [];
   const depProblems: string[] = [];
@@ -1044,6 +1080,7 @@ async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): numb
     } else {
       checks.push(doc.check("lock", true, String(current.packages.length) + " package(s), " + String(current.paths.length) + " path dependency(ies)"));
     }
+    doctorVendor(root, current, checks);
   }
 
   return 0;
