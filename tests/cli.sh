@@ -1332,6 +1332,60 @@ fi
 
 "$loki" remove liba >/dev/null 2>&1
 
+mkdir -p "$work/whyapp/src"
+printf 'name = "whyapp"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/whyapp/package.tdm"
+printf 'println("whyapp");\n' > "$work/whyapp/src/main.tdm"
+cat > "$work/whyapp/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "base" {
+  version = "0.1.0"
+  url     = "https://x/base-0.1.0.tar.gz"
+  sha256  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  tree    = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  require = []
+}
+package "orphan" {
+  version = "0.1.0"
+  url     = "https://x/orphan-0.1.0.tar.gz"
+  sha256  = "1111111111111111111111111111111111111111111111111111111111111111"
+  tree    = "2222222222222222222222222222222222222222222222222222222222222222"
+  require = []
+}
+EOF
+out=$(cd "$work/whyapp" && "$loki" why base 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^whyapp requires a 0.1.0$' \
+   && printf '%s' "$out" | grep -q '^whyapp requires b 0.1.0$' \
+   && [ "$(printf '%s\n' "$out" | grep -c 'requires base 0.1.0')" -eq 2 ] \
+   && printf '%s' "$out" | grep -q '^base 0.1.0 is locked from https://x/base-0.1.0.tar.gz$'; then
+  ok "why shows every chain that pulls a package in"
+else
+  bad "why base in whyapp gave status $status" "$out"
+fi
+out=$(cd "$work/whyapp" && "$loki" why orphan 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^orphan 0.1.0 is locked but nothing requires it$'; then
+  ok "why names a locked package nothing requires"
+else
+  bad "why orphan gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
