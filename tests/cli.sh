@@ -1232,6 +1232,7 @@ fi
 
 # ------------------------------------------------ install reconciles changed packages
 
+(cd ../tool && "$loki" build >/dev/null 2>&1)
 mkdir -p "$work/reconcile/src"
 printf 'name = "reconcile"\nloki = "loki.toon"\n' > "$work/reconcile/package.tdm"
 printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  twobin,0.1.0\n' "$port" > "$work/reconcile/loki.toon"
