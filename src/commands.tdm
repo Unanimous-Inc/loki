@@ -12,6 +12,7 @@ import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
 import * as search from "./search.tdm";
 import * as why from "./why.tdm";
+import * as lint from "./lint.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -391,6 +392,14 @@ export fn whyCmd(opts: Options): number {
   }
 
   throw new Error("loki why: " + name + " is not in loki.lock");
+}
+
+export fn lintCmd(opts: Options): number {
+  const findings = lint.lintDir(opts.dir);
+  for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
+  u.line(lint.summary(findings, "package.tdm"));
+  if (lint.errors(findings) > 0) { return 1; }
+  return 0;
 }
 
 // `verify` is the one command whose whole job is not lying: a path dependency
