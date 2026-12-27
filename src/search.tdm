@@ -2,6 +2,7 @@
 // the claims ledger beside it, so the commands only do the fetching.
 
 import { Catalog } from "./catalog.tdm";
+import * as catalog from "./catalog.tdm";
 
 export fn matches(name: string, term: string): boolean {
   if (term.length === 0) { return true; }
@@ -18,5 +19,15 @@ export fn names(cat: Catalog, term: string): string[] {
     if (!known) { out.push(e.name); }
   }
   out.sort();
+  return out;
+}
+
+// One line per matching package: `name latest-version`.
+export fn searchLines(cat: Catalog, term: string): string[] {
+  const out: string[] = [];
+  for (const name of names(cat, term)) {
+    const latest = catalog.pickLatest(cat, name);
+    out.push(name + " " + latest.version);
+  }
   return out;
 }
