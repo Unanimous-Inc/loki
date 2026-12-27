@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `loki install` reconciles installed links and app binaries when a locked
+  package's version, `bin` or `links` list changes, or when a path dependency's
+  or the root package's `bin`/`links` changes, instead of leaving stale names
+  behind; `install --locked` and `install --offline` reconcile the root package
+  and path dependencies too.
 - `loki --offline` and `loki install --offline` use an existing `loki.lock` and
   the shared store without network: they skip the rolling-release check, refuse
   a missing or stale lock and missing or corrupt store entries, and refuse

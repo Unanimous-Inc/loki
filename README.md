@@ -443,11 +443,13 @@ For a package that declares `bin`, each artefact is copied to
 `<project>/.loki/apps/<name>/` and symlinked into `<project>/.loki/bin/`: the
 first under the package's own name, any further one as `<package>-<file>` — and
 every name in `links` is symlinked to the first, so one binary answers to
-several names. `loki list` and `loki verify` print the entry so you can see
-what a bare import resolves to, and `verify` fails when an installed entry or
-link is missing or points somewhere else. `loki remove` takes the shim and
-every link back out, leaving no dangling name on `PATH`; the store entry stays
-because another project may be using it.
+several names. `loki install` rewrites these links from the current manifests,
+so a changed `bin` or `links` list cannot leave an old name behind. `loki list`
+and `loki verify` print the entry so you can see what a bare import resolves
+to, and `verify` fails when an installed entry or link is missing or points
+somewhere else. `loki remove` takes the shim and every link back out, leaving
+no dangling name on `PATH`; the store entry stays because another project may
+be using it.
 
 ```
 $ loki store
@@ -528,7 +530,12 @@ fetches every locked requirement whose store entry is missing or no longer
 matches the lock; `install --locked` does the same from `loki.lock` alone,
 without consulting the catalog. `install --offline` goes one step further: it
 uses only the lock and the shared store, refuses a missing or stale lock or a
-missing or corrupt store entry, and never fetches a tarball.
+missing or corrupt store entry, and never fetches a tarball. `install` also
+reconciles what it installed: when a locked package's version, `bin` or `links`
+list changes, or a path dependency's or the root package's `bin`/`links`
+changes, the old app binaries and links are removed before the new ones are
+written. `install --locked` and `install --offline` do the same for the root
+package and path dependencies.
 
 ```
 $ loki install --offline

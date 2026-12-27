@@ -574,6 +574,21 @@ mkrepo() {
   printf '#!/bin/sh\necho toolpkg two\n' > "$work/repo/toolpkg2/bin/toolpkg"
   chmod +x "$work/repo/toolpkg2/bin/toolpkg"
   ( cd "$work/repo" && tar -czf toolpkg-0.2.0.tar.gz -C toolpkg2 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/twobin1" twobin src/lib.tdm
+  printf 'export fn twobin(): string { return "twobin"; }\n' > "$work/repo/twobin1/src/lib.tdm"
+  printf 'bin[2]: bin/one,bin/two\n' >> "$work/repo/twobin1/loki.toon"
+  mkdir -p "$work/repo/twobin1/bin"
+  printf '#!/bin/sh\necho twobin one\n' > "$work/repo/twobin1/bin/one"
+  printf '#!/bin/sh\necho twobin two\n' > "$work/repo/twobin1/bin/two"
+  chmod +x "$work/repo/twobin1/bin/one" "$work/repo/twobin1/bin/two"
+  ( cd "$work/repo" && tar -czf twobin-0.1.0.tar.gz -C twobin1 package.tdm loki.toon src bin )
+  mkpkg "$work/repo/twobin2" twobin src/lib.tdm
+  printf 'export fn twobin(): string { return "twobin"; }\n' > "$work/repo/twobin2/src/lib.tdm"
+  printf 'bin[1]: bin/one\n' >> "$work/repo/twobin2/loki.toon"
+  mkdir -p "$work/repo/twobin2/bin"
+  printf '#!/bin/sh\necho twobin one two\n' > "$work/repo/twobin2/bin/one"
+  chmod +x "$work/repo/twobin2/bin/one"
+  ( cd "$work/repo" && tar -czf twobin-0.2.0.tar.gz -C twobin2 package.tdm loki.toon src bin )
   mkpkg "$work/repo/bad" bad src/lib.tdm
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
   ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm loki.toon src )
@@ -596,6 +611,8 @@ mkrepo() {
   hla=$(sha256sum "$work/repo/liba-0.1.0.tar.gz" | cut -d' ' -f1)
   htp1=$(sha256sum "$work/repo/toolpkg-0.1.0.tar.gz" | cut -d' ' -f1)
   htp2=$(sha256sum "$work/repo/toolpkg-0.2.0.tar.gz" | cut -d' ' -f1)
+  htw1=$(sha256sum "$work/repo/twobin-0.1.0.tar.gz" | cut -d' ' -f1)
+  htw2=$(sha256sum "$work/repo/twobin-0.2.0.tar.gz" | cut -d' ' -f1)
   {
     printf '# test catalog\n'
     printf 'hello 0.1.0 http://127.0.0.1:%s/hello-0.1.0.tar.gz %s\n' "$port" "$h1"
@@ -607,6 +624,8 @@ mkrepo() {
     printf 'liba   0.1.0 http://127.0.0.1:%s/liba-0.1.0.tar.gz %s\n' "$port" "$hla"
     printf 'toolpkg 0.1.0 http://127.0.0.1:%s/toolpkg-0.1.0.tar.gz %s\n' "$port" "$htp1"
     printf 'toolpkg 0.2.0 http://127.0.0.1:%s/toolpkg-0.2.0.tar.gz %s\n' "$port" "$htp2"
+    printf 'twobin 0.1.0 http://127.0.0.1:%s/twobin-0.1.0.tar.gz %s\n' "$port" "$htw1"
+    printf 'twobin 0.2.0 http://127.0.0.1:%s/twobin-0.2.0.tar.gz %s\n' "$port" "$htw2"
     printf 'bad   0.1.0 http://127.0.0.1:%s/bad-0.1.0.tar.gz %s\n' "$port" "0000000000000000000000000000000000000000000000000000000000000000"
     printf 'evil  0.1.0 http://127.0.0.1:%s/evil-0.1.0.tar.gz %s\n' "$port" "$he"
   } > "$work/repo/index.tdm"
@@ -992,6 +1011,113 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "two package blocks are n
 else
   bad "duplicate package blocks gave status $status" "$out"
 fi
+
+# ------------------------------------------------ install reconciles changed packages
+
+mkdir -p "$work/reconcile/src"
+printf 'name = "reconcile"\nloki = "loki.toon"\n' > "$work/reconcile/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  twobin,0.1.0\n' "$port" > "$work/reconcile/loki.toon"
+printf 'println("reconcile");\n' > "$work/reconcile/src/main.tdm"
+(cd "$work/reconcile" && "$loki" install >/dev/null 2>&1)
+if [ -L "$work/reconcile/.loki/bin/twobin" ] && [ -L "$work/reconcile/.loki/bin/twobin-two" ] \
+   && [ -f "$work/reconcile/.loki/apps/twobin/one" ] && [ -f "$work/reconcile/.loki/apps/twobin/two" ]; then
+  ok "install puts both binaries of a two-bin package in place"
+else
+  bad "two-bin install left the wrong links or apps" "$(ls -l "$work/reconcile/.loki/bin" "$work/reconcile/.loki/apps/twobin" 2>&1)"
+fi
+
+sed -i 's/twobin,0.1.0/twobin,0.2.0/' "$work/reconcile/loki.toon"
+out=$(cd "$work/reconcile" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/reconcile/.loki/bin/twobin" ] \
+   && [ ! -e "$work/reconcile/.loki/bin/twobin-two" ] && [ ! -L "$work/reconcile/.loki/bin/twobin-two" ] \
+   && [ -f "$work/reconcile/.loki/apps/twobin/one" ] && [ ! -e "$work/reconcile/.loki/apps/twobin/two" ] \
+   && (cd "$work/reconcile" && "$loki" verify >/dev/null 2>&1); then
+  ok "install drops a changed package's stale bin link and app binary"
+else
+  bad "install after twobin version change gave status $status" "$out; $(ls -l "$work/reconcile/.loki/bin" "$work/reconcile/.loki/apps/twobin" 2>&1)"
+fi
+
+mkdir -p "$work/reconcilelink/src"
+printf 'name = "reconcilelink"\nloki = "loki.toon"\n' > "$work/reconcilelink/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  toolpkg,0.1.0\n' "$port" > "$work/reconcilelink/loki.toon"
+printf 'println("reconcilelink");\n' > "$work/reconcilelink/src/main.tdm"
+(cd "$work/reconcilelink" && "$loki" install >/dev/null 2>&1)
+sed -i 's/toolpkg,0.1.0/toolpkg,0.2.0/' "$work/reconcilelink/loki.toon"
+out=$(cd "$work/reconcilelink" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/reconcilelink/.loki/bin/toolpkg" ] \
+   && [ -L "$work/reconcilelink/.loki/bin/toolpkg-new" ] \
+   && [ ! -e "$work/reconcilelink/.loki/bin/toolpkg-alt" ] && [ ! -L "$work/reconcilelink/.loki/bin/toolpkg-alt" ] \
+   && grep -q 'toolpkg two' "$work/reconcilelink/.loki/apps/toolpkg/toolpkg"; then
+  ok "install replaces a changed package's links list"
+else
+  bad "install after toolpkg version change gave status $status" "$out; $(ls -l "$work/reconcilelink/.loki/bin" 2>&1)"
+fi
+
+mkdir -p "$work/ws/reconcilepath/src"
+printf 'name = "reconcilepath"\nloki = "loki.toon"\n' > "$work/ws/reconcilepath/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../tool\n' > "$work/ws/reconcilepath/loki.toon"
+printf 'println("reconcilepath");\n' > "$work/ws/reconcilepath/src/main.tdm"
+(cd "$work/ws/reconcilepath" && "$loki" install >/dev/null 2>&1)
+if [ -L "$work/ws/reconcilepath/.loki/bin/tool" ] && [ -L "$work/ws/reconcilepath/.loki/bin/tool-alt" ]; then
+  ok "install links a path dependency's bins"
+else
+  bad "path dependency install left no links" "$(ls -l "$work/ws/reconcilepath/.loki/bin" 2>&1)"
+fi
+
+cp ../tool/loki.toon "$work/tool.toon.before"
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-new/' ../tool/loki.toon
+out=$(cd "$work/ws/reconcilepath" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/ws/reconcilepath/.loki/bin/tool-new" ] \
+   && [ ! -e "$work/ws/reconcilepath/.loki/bin/tool-alt" ] && [ ! -L "$work/ws/reconcilepath/.loki/bin/tool-alt" ]; then
+  ok "install replaces a path dependency's changed links"
+else
+  bad "path dependency link change gave status $status" "$out; $(ls -l "$work/ws/reconcilepath/.loki/bin" 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+rm -f "$work/tool.toon.before"
+
+cp ../tool/loki.toon "$work/tool.toon.before"
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-root-new/' ../tool/loki.toon
+out=$(cd ../tool && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L ../tool/.loki/bin/tool-root-new ] \
+   && [ ! -e ../tool/.loki/bin/tool-alt ] && [ ! -L ../tool/.loki/bin/tool-alt ]; then
+  ok "install replaces the root package's changed links"
+else
+  bad "root package link change gave status $status" "$out; $(ls -l ../tool/.loki/bin 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+(cd ../tool && "$loki" install >/dev/null 2>&1)
+rm -f "$work/tool.toon.before"
+
+cp ../tool/loki.toon "$work/tool.toon.before"
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-locked-new/' ../tool/loki.toon
+out=$(cd ../tool && "$loki" install --locked 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L ../tool/.loki/bin/tool-locked-new ] \
+   && [ ! -e ../tool/.loki/bin/tool-alt ] && [ ! -L ../tool/.loki/bin/tool-alt ]; then
+  ok "install --locked replaces the root package's changed links"
+else
+  bad "install --locked link change gave status $status" "$out; $(ls -l ../tool/.loki/bin 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+(cd ../tool && "$loki" install >/dev/null 2>&1)
+
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-offline-new/' ../tool/loki.toon
+out=$(cd ../tool && "$loki" install --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L ../tool/.loki/bin/tool-offline-new ] \
+   && [ ! -e ../tool/.loki/bin/tool-alt ] && [ ! -L ../tool/.loki/bin/tool-alt ]; then
+  ok "install --offline replaces the root package's changed links"
+else
+  bad "install --offline link change gave status $status" "$out; $(ls -l ../tool/.loki/bin 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+(cd ../tool && "$loki" install >/dev/null 2>&1)
+rm -f "$work/tool.toon.before"
 
 # ------------------------------------------------- hardening the store fetch
 
