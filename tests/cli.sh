@@ -1135,7 +1135,7 @@ fi
 out=$("$loki" store 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "$hla" && printf '%s' "$out" | grep -q ' ok'; then
-  ok "loki store lists the cached packages and their state"
+  ok "loki store lists the store entries and their state"
 else
   bad "loki store gave status $status" "$out"
 fi
@@ -1178,10 +1178,13 @@ else
   bad "corrupt store repair gave status $status" "$out"
 fi
 
+mkdir -p "$LOKI_HOME/store/.unpack-dead-beef"
+printf 'stale\n' > "$LOKI_HOME/store/.unpack-dead-beef/package.tdm"
 out=$("$loki" store clean 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed' && ! ls "$LOKI_HOME/store" 2>/dev/null | grep -q "$hla"; then
-  ok "loki store clean removes the cached entries"
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed' && ! ls "$LOKI_HOME/store" 2>/dev/null | grep -q "$hla" \
+   && [ ! -e "$LOKI_HOME/store/.unpack-dead-beef" ]; then
+  ok "loki store clean removes store entries and leftover staging directories"
 else
   bad "loki store clean gave status $status" "$out"
 fi
