@@ -578,10 +578,11 @@ mkrepo() {
   printf 'export fn no(): string { return "no"; }\n' > "$work/repo/bad/src/lib.tdm"
   ( cd "$work/repo" && tar -czf bad-0.1.0.tar.gz -C bad package.tdm loki.toon src )
   mkdir -p "$work/repo/evil/src"
-  printf 'name = "evil"\nentry = "src/lib.tdm"\ndeps = []\nrequire = []\n' > "$work/repo/evil/package.tdm"
+  printf 'name = "evil"\nloki = "loki.toon"\n' > "$work/repo/evil/package.tdm"
+  printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/repo/evil/loki.toon"
   printf 'export fn hi(): string { return "hi"; }\n' > "$work/repo/evil/src/lib.tdm"
   ln -s /etc/passwd "$work/repo/evil/src/leak"
-  ( cd "$work/repo" && tar -czf evil-0.1.0.tar.gz -C evil package.tdm src )
+  ( cd "$work/repo" && tar -czf evil-0.1.0.tar.gz -C evil package.tdm loki.toon src )
   h1=$(sha256sum "$work/repo/hello-0.1.0.tar.gz" | cut -d' ' -f1)
   h2=$(sha256sum "$work/repo/hello-0.2.0.tar.gz" | cut -d' ' -f1)
   h3=$(sha256sum "$work/repo/hello-0.3.0.tar.gz" | cut -d' ' -f1)
@@ -711,7 +712,8 @@ if grep -q 'name = "bad"' package.tdm || grep -q 'bad,' loki.toon; then
 fi
 
 mkdir -p "$work/evilapp/src"
-printf 'name = "evilapp"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = []\n' "$port" > "$work/evilapp/package.tdm"
+printf 'name = "evilapp"\nloki = "loki.toon"\n' > "$work/evilapp/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\n' "$port" > "$work/evilapp/loki.toon"
 printf 'println("evilapp");\n' > "$work/evilapp/src/main.tdm"
 out=$(cd "$work/evilapp" && "$loki" add evil 2>&1)
 status=$?
@@ -723,7 +725,8 @@ else
 fi
 
 mkdir -p "$work/badlock/src"
-printf 'name = "badlock"\nentry = "src/main.tdm"\ncatalog = "http://127.0.0.1:%s/index.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.1.0" }]\n' "$port" > "$work/badlock/package.tdm"
+printf 'name = "badlock"\nloki = "loki.toon"\n' > "$work/badlock/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\nrequire[1]{name,version}:\n  hello,0.1.0\n' "$port" > "$work/badlock/loki.toon"
 printf 'println("badlock");\n' > "$work/badlock/src/main.tdm"
 cat > "$work/badlock/loki.lock" <<EOF
 lockfile = 1
