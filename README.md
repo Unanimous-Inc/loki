@@ -485,32 +485,6 @@ that is an authorisation rule, not a signature over the bytes at install time.
 
 
 
-## Content-addressed store
-
-Every verified unpack lives in the shared store keyed by the tarball's sha256,
-under `$LOKI_STORE` (default `$LOKI_HOME/store`, or `~/.loki/store`). The store
-holds the unpacked tree and a `<sha256>.tree` sidecar with its tree digest.
-Before a package is downloaded, loki looks for a store entry whose tree still
-hashes to the recorded digest and, when the lock names an expected tree, to that
-digest too; a match is used with no network call, and a corrupt entry is
-removed and fetched again. A fresh unpack is added to the store after its
-checksum and tree digest pass, so a package is downloaded and unpacked once
-across every project on the machine. A failed store write never fails an
-install: the store is a cache.
-
-```
-$ loki store
-store /home/you/.loki/store
-9f2c… a71b… ok
-
-$ loki store clean
-     Removed 1 store entry(ies) from /home/you/.loki/store
-```
-
-`loki store` lists each entry's sha256, tree digest and whether it still
-verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
-temporary staging directories.
-
 ## Searching the catalog
 
 `loki search [term]` lists the catalog's package names matching `term`
