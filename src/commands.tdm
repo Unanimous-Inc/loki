@@ -1075,6 +1075,23 @@ fn pruneDiff(ctx: Ctx, from: Lock, to: Lock): void {
   }
 }
 
+// Removes the root package's and every path dependency's installed links and
+// app binaries before install writes them again, so a changed `bin` or `links`
+// list cannot leave an old name behind. Registry packages are reconciled by
+// pruneDiff.
+fn resetInstalledLinks(ctx: Ctx, locked: Lock): void {
+  const root = installRoot(ctx);
+  uninstallOne(root.binRoot, ctx.root.name, ctx.root.bins, ctx.root.links);
+  for (const p of locked.paths) {
+    try {
+      const dep = mf.load(p.dir);
+      uninstallOne(root.binRoot, dep.name, dep.bins, dep.links);
+    } catch (e) {
+      // a missing path dependency is reported by the lock check
+    }
+  }
+}
+
 // Installs bins and modules for path dependencies and registry packages that
 // are new in `fresh` compared with `previous`.
 fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
