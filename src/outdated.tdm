@@ -41,7 +41,8 @@ export fn rows(root: Manifest, l: Lock, cat: Catalog): Row[] {
     }
     let outdated = false;
     if (!missing) { outdated = mf.compareVersions(p.version, latest) < 0; }
-    out.push({ name: p.name, current: p.version, latest: latest, scope: scope, outdated: outdated, missing: missing });
+    const row: Row = { name: p.name, current: p.version, latest: latest, scope: scope, outdated: outdated, missing: missing };
+    out.push(row);
   }
   for (let i = 1; i < out.length; i++) {
     const cur = out[i];
