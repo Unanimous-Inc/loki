@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `loki init [name]` scaffolds a binary or `--lib` library package with a
+  canonical `loki.toon`, source file and `.gitignore`, refusing to overwrite
+  existing files.
 - `loki outdated` compares every locked package with the catalog's latest
   version, marking direct pinned/rolling and transitive requirements, with
   `--all` and `--json`.
