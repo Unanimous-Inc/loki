@@ -792,6 +792,8 @@ else
   bad "build after clean --target gave status $status" "$out"
 fi
 
+(cd "$work/ws/app" && "$loki" clean >/dev/null 2>&1)
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
