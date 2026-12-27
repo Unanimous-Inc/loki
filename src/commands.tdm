@@ -450,6 +450,21 @@ export fn installOne(prefix: string, pkg: string, dir: string, bins: string[], l
   }
 }
 
+// Removes every link in `<prefix>/bin` that points into `apps/<pkg>/`, so a
+// link left behind by an older version's `links` list is dropped too.
+fn uninstallLinksFor(prefix: string, pkg: string): void {
+  const binDir = u.join(prefix, "bin");
+  if (!fs.exists(binDir)) { return; }
+  const listing = fs.readdir(binDir, { withTypes: true });
+  const into = "../apps/" + pkg + "/";
+  for (const name of listing.names) {
+    const path = u.join(binDir, name);
+    let existing = "";
+    try { existing = fs.readlink(path); } catch (e) { existing = ""; }
+    if (existing.length > 0 && existing.indexOf(into) === 0) { fs.unlink(path); }
+  }
+}
+
 export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: string[]): void {
   for (const name of installedNames(pkg, bins, links)) {
     const path = u.join(prefix, "bin/" + name);
@@ -458,6 +473,7 @@ export fn uninstallOne(prefix: string, pkg: string, bins: string[], links: strin
     if (existing.length > 0) { fs.unlink(path); continue; }
     if (fs.exists(path)) { fs.unlink(path); }
   }
+  uninstallLinksFor(prefix, pkg);
   const apps = u.join(prefix, "apps/" + pkg);
   if (fs.exists(apps)) { fs.rm(apps, { recursive: true, force: true }); }
 }
