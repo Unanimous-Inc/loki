@@ -2016,6 +2016,281 @@ else
   bad "a loki.toon in the repository is not canonical"
 fi
 
+# -------------------------------------------------------------------- audit
+
+mkaudit() {
+  dir=$1
+  name=$2
+  mkdir -p "$dir/src"
+  printf 'name = "%s"\nloki = "loki.toon"\n' "$name" > "$dir/package.tdm"
+  printf 'entry: src/main.tdm\ndeps: []\n' > "$dir/loki.toon"
+  printf 'println("audit");\n' > "$dir/src/main.tdm"
+}
+
+mkaudit "$work/auditclean" auditclean
+(cd "$work/auditclean" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/auditclean" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^audit: clean$'; then
+  ok "audit passes a clean project"
+else
+  bad "audit on a clean project gave status $status" "$out"
+fi
+
+out=$(cd "$work/auditclean" && LOKI_STORE="$work/audit-store" "$loki" audit --strict 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^audit: clean$'; then
+  ok "audit --strict passes a clean project"
+else
+  bad "audit --strict on a clean project gave status $status" "$out"
+fi
+
+out=$(cd "$work/auditclean" && TANDEM=/nonexistent/tandem LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^audit: clean$'; then
+  ok "audit does not need a compiler"
+else
+  bad "audit with no compiler gave status $status" "$out"
+fi
+
+mkaudit "$work/auditfmt" auditfmt
+printf 'scripts[1]:\n  - name: a\n    run: echo a\n' >> "$work/auditfmt/loki.toon"
+(cd "$work/auditfmt" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/auditfmt" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^warning: format: loki.toon is not canonical; run `loki fmt`$'; then
+  ok "audit warns when loki.toon is not canonical"
+else
+  bad "audit on a non-canonical manifest gave status $status" "$out"
+fi
+out=$(cd "$work/auditfmt" && LOKI_STORE="$work/audit-store" "$loki" audit --strict 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^warning: format:'; then
+  ok "audit --strict fails on a warning"
+else
+  bad "audit --strict on a warning gave status $status" "$out"
+fi
+
+mkaudit "$work/auditcomment" auditcomment
+printf '# keep this note\n' >> "$work/auditcomment/loki.toon"
+(cd "$work/auditcomment" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/auditcomment" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^warning: format: loki.toon has comment lines; loki fmt will not rewrite it$'; then
+  ok "audit warns about comments instead of failing on them"
+else
+  bad "audit with comments gave status $status" "$out"
+fi
+
+mkaudit "$work/auditnolock" auditnolock
+out=$(cd "$work/auditnolock" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: lock-missing: loki.lock is missing; run `loki install`$'; then
+  ok "audit names a missing loki.lock"
+else
+  bad "audit with no lock gave status $status" "$out"
+fi
+
+mkaudit "$work/auditbadlock" auditbadlock
+printf 'lockfile = 2\ncatalog = ""\n' > "$work/auditbadlock/loki.lock"
+out=$(cd "$work/auditbadlock" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: lock-parse: loki.lock: lockfile version 2 is not supported'; then
+  ok "audit reports a malformed lockfile"
+else
+  bad "audit with a malformed lock gave status $status" "$out"
+fi
+
+mkdir -p "$work/auditlock/src"
+printf 'name = "auditlock"\nloki = "loki.toon"\n' > "$work/auditlock/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\nrequire[2]{name,version}:\n  hello,0.2.0\n  missing,0.1.0\n' "$port" > "$work/auditlock/loki.toon"
+printf 'println("auditlock");\n' > "$work/auditlock/src/main.tdm"
+cat > "$work/auditlock/loki.lock" <<EOF
+lockfile = 1
+catalog = "http://127.0.0.1:1/other.tdm"
+
+package "hello" {
+  version = "0.1.0"
+  url     = "https://x/hello.tgz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = []
+}
+package "orphan" {
+  version = "0.1.0"
+  url     = "https://x/orphan.tgz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = []
+}
+path "ghost" { path = "../ghost" }
+EOF
+out=$(cd "$work/auditlock" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q '^error: catalog: the catalog is http://127.0.0.1:' \
+   && printf '%s' "$out" | grep -q '^error: lock-missing: missing 0.1.0 is required in loki.toon but not locked$' \
+   && printf '%s' "$out" | grep -q '^error: lock-version: hello 0.2.0 is required in loki.toon but 0.1.0 is locked$' \
+   && printf '%s' "$out" | grep -q '^error: lock-orphan: orphan 0.1.0 is locked but nothing requires it$' \
+   && printf '%s' "$out" | grep -q '^error: path-orphan: ghost is locked as a path dependency but is not in deps$'; then
+  ok "audit reports every lock consistency problem in one run"
+else
+  bad "audit on a broken lock gave status $status" "$out"
+fi
+
+mkdir -p "$work/auditdigest/src"
+printf 'name = "auditdigest"\nloki = "loki.toon"\n' > "$work/auditdigest/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nrequire[2]{name,version}:\n  bad,0.1.0\n  nourl,0.1.0\n' > "$work/auditdigest/loki.toon"
+printf 'println("auditdigest");\n' > "$work/auditdigest/src/main.tdm"
+cat > "$work/auditdigest/loki.lock" <<'EOF'
+lockfile = 1
+catalog = ""
+
+package "bad" {
+  version = "latest"
+  url     = "http://x/bad.tgz"
+  sha256  = "aa"
+  tree    = "bb"
+  require = []
+}
+package "nourl" {
+  version = "0.1.0"
+  url     = ""
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = []
+}
+EOF
+out=$(cd "$work/auditdigest" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] \
+   && printf '%s' "$out" | grep -q "^error: version: bad has version 'latest', which is not X.Y.Z$" \
+   && printf '%s' "$out" | grep -q '^error: digest-sha256: bad latest has a malformed sha256 digest' \
+   && printf '%s' "$out" | grep -q '^error: digest-tree: bad latest has a malformed tree digest' \
+   && printf '%s' "$out" | grep -q '^warning: url-insecure: bad latest url is not https: http://x/bad.tgz$' \
+   && printf '%s' "$out" | grep -q '^error: url-missing: nourl 0.1.0 has no url in loki.lock$'; then
+  ok "audit reports malformed digests, versions and urls"
+else
+  bad "audit on bad digests gave status $status" "$out"
+fi
+
+mkdir -p "$work/auditstore/src"
+printf 'name = "auditstore"\nloki = "loki.toon"\n' > "$work/auditstore/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\nrequire[1]{name,version}:\n  hello,0.2.0\n' "$port" > "$work/auditstore/loki.toon"
+printf 'println("auditstore");\n' > "$work/auditstore/src/main.tdm"
+rm -rf "$work/audit-store"
+(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+sha=$(cd "$work/auditstore" && locked_sha hello)
+rm -rf "$work/audit-store/$sha" "$work/audit-store/$sha.tree"
+out=$(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "^error: store-missing: hello 0.2.0 is locked but store entry $sha is missing; run \`loki install\`$"; then
+  ok "audit names a locked package missing from the store"
+else
+  bad "audit with a missing store entry gave status $status" "$out"
+fi
+
+(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+printf '// corrupt\n' >> "$work/audit-store/$sha/src/lib.tdm"
+out=$(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "^error: store-corrupt: store entry $sha for hello 0.2.0 does not verify; run \`loki install\`$"; then
+  ok "audit names a corrupt store entry"
+else
+  bad "audit with a corrupt store entry gave status $status" "$out"
+fi
+
+(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+cp "$work/auditstore/loki.lock" "$work/auditstore.lock.good"
+sed -i 's|^  tree    = ".*"|  tree    = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"|' "$work/auditstore/loki.lock"
+out=$(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "^error: store-tree: store entry $sha for hello 0.2.0 has tree .*, lock says ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff; run \`loki install\`$"; then
+  ok "audit names a store tree that does not match the lock"
+else
+  bad "audit with a mismatched store tree gave status $status" "$out"
+fi
+
+cp "$work/auditstore.lock.good" "$work/auditstore/loki.lock"
+(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+orphan_sha=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+cp -r "$work/audit-store/$sha" "$work/audit-store/$orphan_sha"
+cp "$work/audit-store/$sha.tree" "$work/audit-store/$orphan_sha.tree"
+mkdir -p "$work/audit-store/.unpack-leftover"
+out=$(cd "$work/auditstore" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^warning: store-orphan: store entry $orphan_sha is not referenced by loki.lock; \`loki store clean\` removes it$" \
+   && printf '%s' "$out" | grep -q '^warning: store-staging: leftover store staging entry .unpack-leftover; `loki store clean` removes it$'; then
+  ok "audit warns about orphan store entries and leftover staging"
+else
+  bad "audit with orphan store entries gave status $status" "$out"
+fi
+rm -rf "$work/audit-store"
+
+mkdir -p "$work/auditrolling/src"
+printf 'name = "auditrolling"\nloki = "loki.toon"\n' > "$work/auditrolling/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps[1]: ../ws/geometry\nrequire[1]{name,version}:\n  hello,rolling\n' "$port" > "$work/auditrolling/loki.toon"
+printf 'println("auditrolling");\n' > "$work/auditrolling/src/main.tdm"
+(cd "$work/auditrolling" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+out=$(cd "$work/auditrolling" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q '^warning: rolling: hello is rolling (locked 0.3.0); a rolling dependency can change under a build$' \
+   && printf '%s' "$out" | grep -q '^warning: path: geometry is a path dependency at ../ws/geometry; its tree is not verified$'; then
+  ok "audit warns about rolling requirements and path dependencies"
+else
+  bad "audit on a rolling/path project gave status $status" "$out"
+fi
+out=$(cd "$work/auditrolling" && LOKI_STORE="$work/audit-store" "$loki" audit --strict 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^warning: rolling:'; then
+  ok "audit --strict fails on rolling and path warnings"
+else
+  bad "audit --strict on rolling/path gave status $status" "$out"
+fi
+
+mkdir -p "$work/auditlinks/src"
+printf 'name = "auditlinks"\nloki = "loki.toon"\n' > "$work/auditlinks/package.tdm"
+printf 'entry: src/main.tdm\ncatalog: "http://127.0.0.1:%s/index.tdm"\ndeps: []\nrequire[1]{name,version}:\n  toolpkg,0.1.0\n' "$port" > "$work/auditlinks/loki.toon"
+printf 'println("auditlinks");\n' > "$work/auditlinks/src/main.tdm"
+(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+rm -f "$work/auditlinks/.loki/bin/toolpkg"
+out=$(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: links: toolpkg: bin/toolpkg is missing'; then
+  ok "audit names a missing installed link"
+else
+  bad "audit with a missing link gave status $status" "$out"
+fi
+(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+printf 'name = "toolpkg"\nentry = "/nonexistent/entry.tdm"\n' > "$work/auditlinks/.loki/lib/toolpkg/package.tdm"
+out=$(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/lib/toolpkg/.* is missing'; then
+  ok "audit names an installed module whose entry is missing"
+else
+  bad "audit with a broken module gave status $status" "$out"
+fi
+rm -rf "$work/audit-store"
+
+mkdir -p "$work/auditempty"
+out=$(cd "$work/auditempty" && "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "audit names a directory with no package.tdm"
+else
+  bad "audit outside a package gave status $status" "$out"
+fi
+
+out=$(cd "$here" && LOKI_STORE="$work/audit-empty-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^audit: clean$'; then
+  ok "audit passes the repository's own manifest"
+else
+  bad "audit on the repository gave status $status" "$out"
+fi
+
 # --------------------------------------------------------------------- tree
 
 out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
