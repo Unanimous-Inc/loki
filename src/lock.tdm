@@ -292,9 +292,26 @@ export fn resolve(m: Manifest, previous: Lock): Lock {
   return lock;
 }
 
-// Every requirement has an entry, every path dependency a marker, and nothing
-// is locked that nothing requires.
-export fn check(m: Manifest, lock: Lock): string {
+fn containsName(items: string[], name: string): boolean {
+  for (const item of items) {
+    if (item === name) { return true; }
+  }
+  return false;
+}
+
+// Every requirement has an entry, every locked package is reachable from the
+// root through `require` edges, every edge is satisfied, every path dependency
+// has a marker, and the lock was resolved against the catalog the manifest
+// names. Nothing is locked that nothing requires.
+export fn check(m: Manifest, lock: Lock, catalog: string): string {
+  if (m.catalog.length > 0 && lock.catalog !== m.catalog) {
+    return "the catalog is " + m.catalog + " in package.tdm but " + lock.catalog + " in loki.lock";
+  }
+  if (m.catalog.length === 0 && lock.catalog.length > 0 && lock.catalog !== catalog) {
+    return "the catalog is " + catalog + " by default but " + lock.catalog + " in loki.lock";
+  }
+  const reachable: string[] = [];
+  const queue: string[] = [];
   for (const r of m.requires) {
     if (!has(lock, r.name)) {
       return r.name + " " + r.version + " is required in package.tdm but not locked";
@@ -303,13 +320,34 @@ export fn check(m: Manifest, lock: Lock): string {
     if (!satisfies(r.version, entry.version)) {
       return r.name + " " + r.version + " is required in package.tdm but " + entry.version + " is locked";
     }
+    if (!containsName(reachable, r.name)) {
+      reachable.push(r.name);
+      queue.push(r.name);
+    }
+  }
+  let pos = 0;
+  while (pos < queue.length) {
+    const name = queue[pos];
+    pos = pos + 1;
+    const p = find(lock, name);
+    for (const r of p.requires) {
+      if (!has(lock, r.name)) {
+        return p.name + " requires " + r.name + " " + r.version + " but it is not locked";
+      }
+      const dep = find(lock, r.name);
+      if (!satisfies(r.version, dep.version)) {
+        return p.name + " requires " + r.name + " " + r.version + " but " + dep.version + " is locked";
+      }
+      if (!containsName(reachable, r.name)) {
+        reachable.push(r.name);
+        queue.push(r.name);
+      }
+    }
   }
   for (const p of lock.packages) {
-    let wanted = false;
-    for (const r of m.requires) {
-      if (r.name === p.name) { wanted = true; break; }
+    if (!containsName(reachable, p.name)) {
+      return p.name + " is locked but nothing requires it";
     }
-    if (!wanted) { return p.name + " is locked but nothing requires it"; }
   }
   for (const dep of m.depDirs) {
     const name = mf.load(dep).name;

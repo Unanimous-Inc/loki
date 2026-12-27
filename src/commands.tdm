@@ -57,7 +57,7 @@ export fn ctxFor(opts: Options): Ctx {
     return { root: root, locked: fresh, opts: opts };
   }
   const current = lock.read(opts.dir);
-  const problem = lock.check(root, current);
+  const problem = lock.check(root, current, registry.catalogUrl(root));
   if (problem.length > 0) {
     if (opts.locked) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
@@ -608,7 +608,7 @@ fn withModules(ctx: Ctx, run: string): string {
 export fn install(ctx: Ctx): number {
   const previous = ctx.locked;
   if (ctx.opts.locked) {
-    const problem = lock.check(ctx.root, previous);
+    const problem = lock.check(ctx.root, previous, registry.catalogUrl(ctx.root));
     if (problem.length > 0) {
       throw new Error("loki.lock is out of date: " + problem + "; --locked refuses to resolve again");
     }
