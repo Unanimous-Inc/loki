@@ -3876,6 +3876,13 @@ if [ "$status" -eq 0 ] && [ -f "$work/pub-home/store/$pubsha/package.tdm" ] \
 else
   bad "publish end-to-end install gave status $status" "$out"
 fi
+out=$(cd "$work/pubconsumer" && LOKI_HOME="$work/pub-home" "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished dev'; then
+  ok "the installed published package builds through its link-farm shim"
+else
+  bad "published package build gave status $status" "$out"
+fi
 
 # ------------------------------------------------------------ bare deps entries
 
