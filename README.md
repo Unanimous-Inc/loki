@@ -22,7 +22,7 @@ loki update           # replace this loki with the latest rolling release
 loki tandem install | list | use | default | current | uninstall
 ```
 
-Dependency commands read and write the lockfile: `install`, `add <path>`,
+Dependency commands read and write the lockfile: `install`, `add <name|path>`,
 `remove <name>`, `refresh`, `list`, `verify`.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
