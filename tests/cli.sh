@@ -653,6 +653,32 @@ else
   bad "remove left project links behind" "$(ls -l .loki/bin vendor 2>&1)"
 fi
 
+# -------------------------------------------------------------------- clean
+
+mkdir -p "$work/ws/cleanapp/src"
+printf 'name = "cleanapp"\nloki = "loki.toon"\n' > "$work/ws/cleanapp/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../tool\n' > "$work/ws/cleanapp/loki.toon"
+printf 'println("cleanapp");\n' > "$work/ws/cleanapp/src/main.tdm"
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+if [ -L "$work/ws/cleanapp/.loki/bin/tool" ] && [ -L "$work/ws/cleanapp/.loki/bin/tool-alt" ] \
+   && [ -f "$work/ws/cleanapp/.loki/apps/tool/src-main.bin" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ] \
+   && [ -d "$work/ws/cleanapp/build/dev" ]; then
+  ok "clean fixture has build, links, app binaries and module shims"
+else
+  bad "clean fixture did not install and build" "$(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d "$work/ws/cleanapp/build" ] && [ ! -d "$work/ws/cleanapp/.loki" ] \
+   && [ -f "$work/ws/cleanapp/loki.lock" ] && [ -f "$work/ws/cleanapp/loki.toon" ]; then
+  ok "clean removes build and .loki links, app binaries and module shims"
+else
+  bad "clean left build or .loki behind (status $status)" "$out; $(ls -la "$work/ws/cleanapp" 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
