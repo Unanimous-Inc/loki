@@ -19,11 +19,13 @@ loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
+loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
-`remove <name>`, `refresh`, `list`, `verify`.
+`remove <name>`, `refresh`, `list`, `verify`. `loki store` shows the shared
+package cache and `loki store clean` empties it.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
@@ -174,11 +176,12 @@ When the lock is
 missing or out of date, the command rewrites it first — unless `--locked` was
 given, in which case loki refuses to resolve and says what is stale and why.
 With a current lock, `--locked` resolves nothing and rewrites no lock; `loki
-install --locked` installs from the lock alone — fetching any missing or
-mismatched vendor tree from the url and sha256 the lock records, and installing
-its bins and modules — without reading the catalog. A lock resolved against a
-different `catalog` than the manifest names (or the default when it names none)
-is out of date, and `--locked` refuses it.
+install --locked` installs from the lock alone — taking any missing or
+mismatched vendor tree from the content-addressed store when it has a verified
+copy, otherwise fetching it from the url and sha256 the lock records, and
+installing its bins and modules — without reading the catalog. A lock resolved
+against a different `catalog` than the manifest names (or the default when it
+names none) is out of date, and `--locked` refuses it.
 
 `verify` recomputes every locked tree digest from `vendor/` (direct and
 transitive packages alike), checks that every installed package's entry is
@@ -316,6 +319,32 @@ required — including transitive packages that only the removed one needed.
 `verify` itself is still offline: it recomputes each `vendor/<name>` tree digest
 and refuses a tree that was edited after it was fetched. The only network call
 any command makes before it runs is the rolling-release check below.
+
+## Content-addressed store
+
+Every verified unpack is also copied into a shared store keyed by the tarball's
+sha256, under `$LOKI_STORE` (default `$LOKI_HOME/store`, or `~/.loki/store`).
+The store holds the unpacked tree and a sidecar with its tree digest. Before a
+package is downloaded, loki looks for a store entry whose tree still hashes to
+the recorded digest and, when the lock names an expected tree, to that digest
+too; a match is copied into `vendor/<name>` with no network call, and a corrupt
+entry is removed and fetched again. A fresh unpack is added to the store after
+its checksum and tree digest pass, so a package is downloaded and unpacked once
+across every project on the machine. A failed store write never fails an
+install: the store is a cache.
+
+```
+$ loki store
+store /home/you/.loki/store
+9f2c… a71b… ok
+
+$ loki store clean
+     Removed 1 store entry(ies) from /home/you/.loki/store
+```
+
+`loki store` lists each entry's sha256, tree digest and whether it still
+verifies; `loki store clean` removes every entry and any temporary staging
+directories.
 
 ## Rolling release: there is no old loki
 
@@ -464,6 +493,7 @@ Loki is written in tandem and builds itself once a compiler exists:
 ```
 make            # tandem build src/main.tdm -o bin/loki
 make test       # tandem run tests/data.tdm && sh tests/cli.sh bin/loki
+make release-check  # package bin/loki and verify SHA256SUMS the way the release workflow does
 ```
 
 `make` uses the compiler directly only for bootstrapping; `loki build` in this

@@ -9,6 +9,7 @@ import * as mf from "./manifest.tdm";
 import * as lock from "./lock.tdm";
 import * as registry from "./registry.tdm";
 import * as catalog from "./catalog.tdm";
+import * as st from "./store.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -926,6 +927,30 @@ export fn update(ctx: Ctx): number {
       + String(fresh.packages.length) + " locked package(s)");
   } else {
     u.eline("     loki.lock is already up to date");
+  }
+  return 0;
+}
+
+export fn store(words: string[]): number {
+  const root = st.root();
+  const action = words.length > 0 ? words[0] : "";
+  if (action === "clean") {
+    const removed = st.clean(root);
+    u.eline("     Removed " + String(removed) + " store entry(ies) from " + root);
+    return 0;
+  }
+  if (action.length > 0) {
+    throw new Error("loki store: unknown action '" + action + "' (use `loki store` or `loki store clean`)");
+  }
+  const items = st.entries(root);
+  if (items.length === 0) {
+    u.line("store " + root + " (empty)");
+    return 0;
+  }
+  u.line("store " + root);
+  for (const e of items) {
+    const state = e.valid ? "ok" : "corrupt";
+    u.line(e.sha256 + " " + (e.tree.length > 0 ? e.tree : "-") + " " + state);
   }
   return 0;
 }

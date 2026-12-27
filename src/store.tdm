@@ -1,0 +1,177 @@
+// The content-addressed package store: unpacked package trees keyed by the
+// tarball's sha256, shared across projects so a package is downloaded and
+// unpacked once. An entry is reused only when its tree still hashes to the
+// recorded digest; a corrupt entry is removed and fetched again.
+
+import * as u from "./util.tdm";
+import * as lock from "./lock.tdm";
+
+export interface Entry {
+  sha256: string;
+  tree: string;
+  valid: boolean;
+}
+
+// $LOKI_STORE, else $LOKI_HOME/store, else ~/.loki/store.
+export fn root(): string {
+  const env = os.getenv("LOKI_STORE");
+  if (env !== undefined && env.length > 0) { return u.clean(env); }
+  const home = os.getenv("LOKI_HOME");
+  if (home !== undefined && home.length > 0) { return u.join(u.clean(home), "store"); }
+  const h = os.getenv("HOME");
+  if (h !== undefined && h.length > 0) { return u.join(h, ".loki/store"); }
+  throw new Error("no store directory: set LOKI_STORE, LOKI_HOME or HOME");
+}
+
+export fn validKey(sha256: string): boolean {
+  return u.isSha256(sha256.toLowerCase());
+}
+
+export fn entryPath(rootDir: string, sha256: string): string {
+  return u.join(rootDir, sha256.toLowerCase());
+}
+
+fn treePath(rootDir: string, sha256: string): string {
+  return u.join(rootDir, sha256.toLowerCase() + ".tree");
+}
+
+fn copyTree(from: string, to: string): void {
+  fs.mkdir(to, { recursive: true });
+  const listing = fs.readdir(from, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    const src = from + "/" + name;
+    const dest = to + "/" + name;
+    let isDir = listing.types[i] === "dir";
+    if (listing.types[i] !== "dir" && listing.types[i] !== "file") {
+      const st = fs.stat(src);
+      isDir = st.isDirectory;
+    }
+    if (isDir) { copyTree(src, dest); continue; }
+    fs.cp(src, dest);
+  }
+}
+
+export fn remove(rootDir: string, sha256: string): void {
+  if (!validKey(sha256)) { return; }
+  const dir = entryPath(rootDir, sha256);
+  if (fs.exists(dir)) { fs.rm(dir, { recursive: true, force: true }); }
+  const sidecar = treePath(rootDir, sha256);
+  if (fs.exists(sidecar)) { fs.unlink(sidecar); }
+}
+
+// Returns the stored tree when the entry exists, its sidecar names a tree,
+// the tree still hashes to that digest, and `expectedTree` (when non-empty)
+// agrees. A corrupt entry is removed so the next fetch can replace it.
+export fn lookup(rootDir: string, sha256: string, expectedTree: string): string {
+  if (!validKey(sha256)) { return ""; }
+  const dir = entryPath(rootDir, sha256);
+  const sidecar = treePath(rootDir, sha256);
+  if (!fs.exists(dir) || !fs.exists(sidecar)) { return ""; }
+  let recorded = "";
+  try { recorded = fs.readFile(sidecar).trim(); } catch (e) { recorded = ""; }
+  if (!u.isSha256(recorded)) { remove(rootDir, sha256); return ""; }
+  if (expectedTree.length > 0 && recorded !== expectedTree) { return ""; }
+  let actual = "";
+  try { actual = lock.treeDigest(dir); } catch (e) { actual = ""; }
+  if (actual !== recorded) { remove(rootDir, sha256); return ""; }
+  return dir;
+}
+
+// Copies a verified store entry into `dest` and returns its tree digest, or
+// "" when there is no usable entry.
+export fn materialize(rootDir: string, sha256: string, expectedTree: string, dest: string): string {
+  const cached = lookup(rootDir, sha256, expectedTree);
+  if (cached.length === 0) { return ""; }
+  if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
+  copyTree(cached, dest);
+  const tree = lock.treeDigest(dest);
+  if (expectedTree.length > 0 && tree !== expectedTree) {
+    fs.rm(dest, { recursive: true, force: true });
+    return "";
+  }
+  return tree;
+}
+
+// Copies `dir` into the store under `sha256` and records its tree digest.
+// Staged under a temporary name and renamed into place, so a reader never
+// sees a half-written entry.
+export fn put(rootDir: string, sha256: string, dir: string, tree: string): void {
+  if (!validKey(sha256)) {
+    throw new Error("store: '" + sha256 + "' is not a sha256 digest");
+  }
+  if (!u.isSha256(tree)) {
+    throw new Error("store: '" + tree + "' is not a tree digest");
+  }
+  fs.mkdir(rootDir, { recursive: true });
+  const key = sha256.toLowerCase();
+  const staging = u.join(rootDir, ".put-" + key + "-" + String(process.pid));
+  if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+  try {
+    copyTree(dir, staging);
+    const actual = lock.treeDigest(staging);
+    if (actual !== tree) {
+      throw new Error("store: the tree copied for " + key + " hashes to " + actual + ", not " + tree);
+    }
+    const dest = entryPath(rootDir, key);
+    const backup = u.join(rootDir, ".old-" + key);
+    if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
+    if (fs.exists(dest)) { fs.rename(dest, backup); }
+    try {
+      fs.rename(staging, dest);
+    } catch (e) {
+      if (fs.exists(backup)) { fs.rename(backup, dest); }
+      throw e;
+    }
+    if (fs.exists(backup)) { fs.rm(backup, { recursive: true, force: true }); }
+    fs.writeFile(treePath(rootDir, key), tree + "\n");
+  } catch (e) {
+    if (fs.exists(staging)) { fs.rm(staging, { recursive: true, force: true }); }
+    throw e;
+  }
+}
+
+export fn entries(rootDir: string): Entry[] {
+  const names: string[] = [];
+  if (fs.exists(rootDir)) {
+    const listing = fs.readdir(rootDir, { withTypes: true });
+    for (let i = 0; i < listing.names.length; i++) {
+      const name = listing.names[i];
+      if (name[0] === ".") { continue; }
+      if (name.length > 5 && name.slice(name.length - 5) === ".tree") { continue; }
+      if (u.isSha256(name)) { names.push(name); }
+    }
+  }
+  names.sort();
+  const out: Entry[] = [];
+  for (const name of names) {
+    let recorded = "";
+    try { recorded = fs.readFile(treePath(rootDir, name)).trim(); } catch (e) { recorded = ""; }
+    let valid = false;
+    if (u.isSha256(recorded)) {
+      try { valid = lock.treeDigest(entryPath(rootDir, name)) === recorded; } catch (e) { valid = false; }
+    }
+    const e: Entry = { sha256: name, tree: recorded, valid: valid };
+    out.push(e);
+  }
+  return out;
+}
+
+export fn clean(rootDir: string): number {
+  const items = entries(rootDir);
+  let removed = 0;
+  for (const e of items) {
+    remove(rootDir, e.sha256);
+    removed = removed + 1;
+  }
+  if (fs.exists(rootDir)) {
+    const listing = fs.readdir(rootDir, { withTypes: true });
+    for (let i = 0; i < listing.names.length; i++) {
+      const name = listing.names[i];
+      if (name[0] === ".") {
+        fs.rm(u.join(rootDir, name), { recursive: true, force: true });
+      }
+    }
+  }
+  return removed;
+}
