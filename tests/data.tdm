@@ -11,6 +11,7 @@ import * as store from "../src/store.tdm";
 import * as why from "../src/why.tdm";
 import * as tree from "../src/tree.tdm";
 import * as lint from "../src/lint.tdm";
+import * as fmt from "../src/fmt.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -417,4 +418,38 @@ assert(lint.summary(lintFindings, "package.tdm") === "lint: 1 error(s), 1 warnin
 assert(lint.summary([], "package.tdm") === "lint: package.tdm clean");
 assert(lint.lines([lint.finding("error", 0, "no package.tdm in /x")], "package.tdm")[0] === "package.tdm: error: no package.tdm in /x");
 
-println("data: " + String(141) + " assertions ok");
+// --- fmt ------------------------------------------------------------------
+
+assert(fmt.comments("# a\nentry: src/main.tdm\n  # b\n") === 2, "comments counts comment lines");
+assert(fmt.comments("entry: src/main.tdm\n") === 0, "a file without comments has none");
+const fmtInput = "entry: src/main.tdm\nscripts[2]:\n  - name: a\n    run: echo a\n  - name: b\n    run: echo b\n";
+const fmtOut = fmt.formatText(fmtInput);
+assert(fmtOut === "entry: src/main.tdm\nscripts[2]{name,run}:\n  a,echo a\n  b,echo b\n", fmtOut);
+assert(fmt.formatText(fmtOut) === fmtOut, "formatting is idempotent");
+const fmtUnknown = fmt.formatText("entry: src/main.tdm\nfuture: keep\n");
+assert(contains(fmtUnknown, "future: keep"), fmtUnknown);
+let fmtCommentErr = "";
+try { fmt.formatText("# keep me\nentry: src/main.tdm\n"); } catch (e) { fmtCommentErr = String(e); }
+assert(contains(fmtCommentErr, "comment line"), fmtCommentErr);
+let fmtParseErr = "";
+try { fmt.formatText("entry: src/main.tdm\nscripts[2]:\n  - name: a\n"); } catch (e) { fmtParseErr = String(e); }
+assert(contains(fmtParseErr, "toon:"), fmtParseErr);
+
+const fmtDir = "/tmp/loki-fmt-unit-" + String(process.pid);
+if (fs.exists(fmtDir)) { fs.rm(fmtDir, { recursive: true, force: true }); }
+fs.mkdir(fmtDir, { recursive: true });
+fs.writeFile(fmtDir + "/package.tdm", "name = \"fmt\"\nloki = \"custom.toon\"\n");
+assert(mf.toonFileFor(fmtDir) === fmtDir + "/custom.toon", mf.toonFileFor(fmtDir));
+fs.writeFile(fmtDir + "/package.tdm", "name = \"fmt\"\n");
+assert(mf.toonFileFor(fmtDir) === fmtDir + "/loki.toon", mf.toonFileFor(fmtDir));
+let fmtMissingErr = "";
+try { mf.toonFileFor(fmtDir + "/nope"); } catch (e) { fmtMissingErr = String(e); }
+assert(contains(fmtMissingErr, "no package.tdm"), fmtMissingErr);
+fs.writeFile(fmtDir + "/loki.toon", fmtInput);
+const fmtResult = fmt.formatFile(fmtDir + "/loki.toon");
+assert(fmtResult.changed && fmtResult.after === fmtOut, "formatFile reports a changed file");
+fs.writeFile(fmtDir + "/loki.toon", fmtOut);
+assert(!fmt.formatFile(fmtDir + "/loki.toon").changed, "formatFile reports a canonical file unchanged");
+fs.rm(fmtDir, { recursive: true, force: true });
+
+println("data: " + String(180) + " assertions ok");
