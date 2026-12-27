@@ -3911,6 +3911,19 @@ else
   bad "publish version mismatch gave status $status" "$out"
 fi
 
+mkdir -p "$work/pubsym/src"
+printf 'name = "pubsym"\nsource = "octocat/pubsym"\nloki = "loki.toon"\n' > "$work/pubsym/package.tdm"
+printf 'entry: src/lib.tdm\ndeps: []\n' > "$work/pubsym/loki.toon"
+printf 'export fn sym(): string { return "sym"; }\n' > "$work/pubsym/src/lib.tdm"
+ln -s /etc/passwd "$work/pubsym/src/leak"
+out=$(cd "$work/pubsym" && "$loki" publish 0.1.0 --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'not a regular file or directory'; then
+  ok "publish refuses to build a tarball holding a symlink"
+else
+  bad "publish with a symlink gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------ bare deps entries
 
 # A bare `deps` entry names an installed package, resolved the way the compiler
