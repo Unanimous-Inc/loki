@@ -1307,6 +1307,29 @@ else
   bad "why base gave status $status" "$out"
 fi
 
+cp package.tdm package.tdm.before
+sed -i 's|^require = .*|require = [{ name = "liba", version = "0.1.0" }, { name = "hello", version = "0.2.0" }]|' package.tdm
+out=$("$loki" why hello 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^app requires hello 0.2.0$' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0 is required in package.tdm but is not in loki.lock'; then
+  ok "why names a requirement that is not in the lock"
+else
+  bad "why hello with a stale lock gave status $status" "$out"
+fi
+
+mv loki.lock loki.lock.hidden
+out=$("$loki" why liba 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "why names a missing loki.lock"
+else
+  bad "why with no lock gave status $status" "$out"
+fi
+
 "$loki" remove liba >/dev/null 2>&1
 
 # ------------------------------------------------------ rolling release: update
