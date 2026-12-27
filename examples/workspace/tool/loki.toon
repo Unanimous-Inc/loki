@@ -1,0 +1,9 @@
+entry: src/main.tdm
+deps: []
+targets[1]:
+  - name: tool
+    kind: binary
+    sources[1]: src/main.tdm
+    roots[1]: src
+bin[1]: build/dev/tool/tool/src-main.bin
+links[1]: tool-alt

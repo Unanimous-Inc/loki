@@ -1,8 +1,3 @@
 # The leaf: a package with no dependencies, whose sources a binary compiles.
 name = "geometry"
-entry = "src/lib.tdm"
-deps = []
-
-targets = [
-  { name = "lib", kind = "library", sources = ["src/lib.tdm"] },
-]
+loki = "loki.toon"

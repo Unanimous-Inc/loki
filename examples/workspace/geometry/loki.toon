@@ -1,0 +1,6 @@
+entry: src/lib.tdm
+deps: []
+targets[1]:
+  - name: lib
+    kind: library
+    sources[1]: src/lib.tdm
