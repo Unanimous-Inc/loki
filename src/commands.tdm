@@ -16,6 +16,7 @@ import * as tree from "./tree.tdm";
 import * as lint from "./lint.tdm";
 import * as fmt from "./fmt.tdm";
 import * as audit from "./audit.tdm";
+import * as outdated from "./outdated.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
@@ -464,6 +465,24 @@ export fn lintCmd(opts: Options): f64 {
   for (const line of lint.lines(findings, "package.tdm")) { u.line(line); }
   u.line(lint.summary(findings, "package.tdm and loki.toon"));
   if (lint.errors(findings) > 0) { return 1; }
+  return 0;
+}
+
+// `loki outdated`: compare every locked package with the catalog's latest
+// published version. It reads the manifest and lock as they are and never
+// resolves or writes anything.
+export fn outdatedCmd(opts: Options): f64 {
+  const root = mf.load(opts.dir);
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki outdated: loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+  let cat = catalog.parse("", "");
+  if (current.packages.length > 0) { cat = catalog.load(registry.catalogUrl(root)); }
+  const items = outdated.rows(root, current, cat);
+  for (const line of outdated.lines(items, false)) { u.line(line); }
+  u.line(outdated.summary(items));
+  if (outdated.outdatedCount(items) + outdated.missingCount(items) > 0) { return 1; }
   return 0;
 }
 

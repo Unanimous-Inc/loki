@@ -33,6 +33,7 @@ fn usage(): void {
   u.line("  add <name|path>  add a registry package (pinned, or name@rolling) or a path dependency");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
   u.line("  refresh          look every requirement up again and rewrite loki.lock");
+  u.line("  outdated         list locked packages with a newer catalog version");
   u.line("  store            list the content-addressed package store (or `loki store clean`)");
   u.line("  list             print the graph in loki.lock");
   u.line("  why <name>       explain why a package is in loki.lock and who requires it");
@@ -190,6 +191,7 @@ async fn main(): f64 {
   if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "fmt") { return cmd.fmtCmd(opts); }
   if (command === "audit") { return cmd.auditCmd(opts); }
+  if (command === "outdated") { return cmd.outdatedCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tree") { return cmd.treeCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
