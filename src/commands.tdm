@@ -11,6 +11,8 @@ import * as registry from "./registry.tdm";
 import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
 import * as search from "./search.tdm";
+import * as doc from "./doctor.tdm";
+import * as toolchain from "./toolchain.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -997,6 +999,54 @@ export fn infoCmd(dir: string, words: string[]): number {
     throw new Error("loki info: " + name + " is not in " + cat.source);
   }
   for (const line of lines) { u.line(line); }
+  return 0;
+}
+
+export async fn doctor(opts: Options): number {
+  const checks: doc.Check[] = [];
+  const dir = opts.dir;
+
+  try {
+    const picked = toolchain.resolve(dir);
+    toolchain.requireSupported(picked.version);
+    checks.push(doc.check("compiler", true, picked.version + " (" + picked.source + ") at " + picked.bin));
+  } catch (e) {
+    checks.push(doc.check("compiler", false, doc.reason(e)));
+  }
+
+  try {
+    const sroot = st.root();
+    const items = st.entries(sroot);
+    let bad = 0;
+    for (const e of items) {
+      if (!e.valid) { bad = bad + 1; }
+    }
+    if (bad > 0) {
+      checks.push(doc.check("store", false, String(bad) + " corrupt entry(ies) in " + sroot + "; run `loki store clean`"));
+    } else {
+      checks.push(doc.check("store", true, String(items.length) + " entry(ies) in " + sroot));
+    }
+  } catch (e) {
+    checks.push(doc.check("store", false, doc.reason(e)));
+  }
+
+  if (!mf.exists(dir)) {
+    checks.push(doc.check("package", false, "no package.tdm in " + dir));
+  } else {
+    let root: any = null;
+    try {
+      root = mf.load(dir);
+    } catch (e) {
+      checks.push(doc.check("package", false, doc.reason(e)));
+    }
+    if (root !== null) {
+      checks.push(doc.check("package", true, root.name + " in " + root.dir));
+    }
+  }
+
+  for (const line of doc.lines(checks)) { u.line(line); }
+  u.line(doc.summary(checks));
+  if (doc.failed(checks) > 0) { return 1; }
   return 0;
 }
 
