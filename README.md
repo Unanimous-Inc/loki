@@ -16,20 +16,38 @@ loki test             # build and run every test target
 loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
-loki script <name>    # run a named script from package.tdm
+loki script <name>    # run a named script from loki.toon
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
+loki upgrade          # same as update: replace this loki with the latest rolling release
+loki why <name>       # explain why a package is in loki.lock and who requires it
+loki tree             # print the resolved dependency tree from loki.lock
+loki search [term]    # search the catalog for package names
+loki info <name>      # show a package's versions, claim and latest release
+loki doctor           # check the compiler, store, links, catalog and lock consistency
+loki lint             # check package.tdm and loki.toon for errors and publish hazards
+loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
-`remove <name>`, `refresh`, `list`, `verify`.
+`remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
+and explains which package requires a name and which lock entry pulls it in;
+`loki tree` prints the whole resolved tree from the lock, marking direct,
+transitive, path and orphan entries. `loki search` and `loki info` read the
+catalog and its claims ledger; `loki store` shows the shared package cache and
+`loki store clean` empties it; `loki doctor` checks the compiler, store,
+package, path dependencies, lock, locked store trees, links, modules and
+catalog and exits non-zero when any check fails; `loki lint` checks
+`package.tdm` and `loki.toon` for errors and publish hazards without resolving
+or building.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
-`-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve),
-`--force` (rebuild even when current), `-v` (a unit's output when it succeeds),
-`--global` (install into `$LOKI_PREFIX`, the old
-`--use-experimental-global-install` spelling is still accepted).
+`-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
+`install --locked` installs from the lock alone), `--force` (rebuild even when
+current), `-v` (a unit's output when it succeeds), `--global` (install into
+`$LOKI_PREFIX`, the old `--use-experimental-global-install` spelling is still
+accepted).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -121,6 +139,29 @@ writes is one `TOON.parse` accepts.
 - **Scripts.** `loki script <name>` runs the command in the package directory
   through `sh -c` with this terminal attached; `loki script` lists them.
 
+## Linting the manifest
+
+`loki lint` checks `package.tdm` and `loki.toon` without resolving, building or
+writing anything. It reports every finding it can in one run, with the file and
+line it came from, and exits 1 when there is an error; warnings alone exit 0:
+
+```
+$ loki lint
+package.tdm:6: error: unknown key 'foo' (package metadata: name, version, source, compiler, loki; install information lives in loki.toon)
+package.tdm:1: warning: no source; loki publish will refuse (add source = "owner/repo")
+lint: 1 error(s), 1 warning(s) in package.tdm and loki.toon
+```
+
+It checks `package.tdm`'s keys and types, the required `name`, the `version`,
+`source` and `compiler` shapes (and warns when `source` is missing, since
+`loki publish` requires it), and that `loki` names a file that exists. In
+`loki.toon` it checks the required `entry` and that the file exists, the
+`catalog` URL shape, duplicate and malformed `require` entries, `deps` entries
+(duplicates, missing path dependencies, bare names that are not installed),
+every target's kind, sources and roots (and that the files and directories
+exist), duplicate script and profile names, and `bin`/`links` shapes. A clean
+manifest prints `lint: package.tdm and loki.toon clean`.
+
 ## Units and fingerprints
 
 A unit is one compiler invocation. Its fingerprint is a sha256 over:
@@ -198,6 +239,69 @@ every installed package's entry is where a bare import will look for it, and
 says every path dependency is *not verified*, because a directory being edited
 is not a fact the lock can hold. It makes no network call.
 
+## Why a package is locked
+
+`loki why <name>` reads `package.tdm`, `loki.toon` and `loki.lock` as they are
+— it never resolves or writes anything — and prints every chain from a direct
+requirement to `name`, then the lock entry that pulls it in:
+
+```
+$ loki why base
+app requires liba 0.1.0
+liba 0.1.0 requires base 0.1.0
+
+base 0.1.0 is locked from https://…/base-0.1.0.tar.gz
+  sha256 9f2c…
+  tree   a71b…
+```
+
+A package required by two direct requirements prints both chains, separated by
+a blank line. A path dependency is explained from `deps` and its `path` marker:
+
+```
+$ loki why geometry
+app deps includes ../geometry
+geometry is a path dependency at ../geometry (/home/you/geometry)
+```
+
+A package that is locked but reachable from no requirement says so
+(`orphan 0.1.0 is locked but nothing requires it`) and still shows its lock
+entry. `loki why` exits 1 and names the fix when `loki.lock` is missing, when
+the name is required in `loki.toon` but not locked, when a path dependency is
+in `deps` but not in the lock, and when the name is not in the lock at all.
+`loki why <root>` names the project itself.
+
+## The dependency tree
+
+`loki tree` reads `package.tdm`, `loki.toon` and `loki.lock` as they are — it
+never resolves or writes anything — and prints the resolved tree from the
+root, two spaces per level:
+
+```
+$ loki tree
+app
+  liba 0.1.0  direct
+    base 0.1.0  transitive
+  geometry  path ../geometry
+```
+
+Each line carries its marker: `direct` for a requirement in `loki.toon`,
+`transitive` for a package pulled in by another locked package, and `path` for
+a path dependency from `deps` (with the path as written). A package reached
+again from a second parent prints once with `(seen)` instead of repeating its
+subtree, and a cycle prints `(cycle)` and stops. A requirement that is not in
+the lock prints `(not locked)`.
+
+Locked packages that nothing reaches are listed under an `orphan` heading, and
+a path entry in the lock that is no longer in `deps` is listed there too:
+
+```
+orphan
+  orphan 0.1.0  orphan
+```
+
+`loki tree` exits 1 and names the fix when `loki.lock` is missing.
+
 ## Installing: the shared store, no `vendor/`, and bare imports
 
 There is **one content-addressed global store**, shared by every project on the
@@ -255,16 +359,16 @@ because another project may be using it.
 
 ## The catalog and the registry
 
-A registry package is named in `package.tdm` under `require` and resolved
+A registry package is named in `loki.toon` under `require` and resolved
 against the catalog in `catalog`:
 
-```toml
-name     = "app"
-entry    = "src/main.tdm"
-compiler = "4.12.0"
-catalog  = "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"
-deps     = []
-require  = [{ name = "ansi", version = "0.1.0" }]
+```yaml
+# loki.toon
+entry: src/main.tdm
+catalog: "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"
+deps: []
+require[1]{name,version}:
+  ansi,0.1.0
 ```
 
 The catalog is one `name version url sha256` line per published version.
@@ -281,11 +385,11 @@ you choose.
 A dependency is **rolling** when its version is the word `rolling` — the one
 spelling loki accepts for it (`latest` is refused):
 
-```toml
-require = [
-  { name = "ansi",  version = "0.1.0" },     # pinned: stays at 0.1.0
-  { name = "gizmo", version = "rolling" },   # rolling: latest published
-]
+```yaml
+# loki.toon
+require[2]{name,version}:
+  ansi,0.1.0
+  gizmo,rolling
 ```
 
 `loki add gizmo@rolling` writes that line. Resolution takes the highest
@@ -315,9 +419,9 @@ and the package's own requirements into `loki.lock`. A tarball whose checksum
 does not match is refused and leaves the store untouched; so is a lock entry
 whose sha256 is not a 64-digit hex digest, and a tarball holding a symlink,
 hardlink or device node, or a path outside the package directory. `install`
-refuses a locked package whose store entry is missing or no longer matches the
-lock, and fetches every locked requirement whose store entry is missing or no
-longer matches the lock.
+fetches every locked requirement whose store entry is missing or no longer
+matches the lock; `install --locked` does the same from `loki.lock` alone,
+without consulting the catalog.
 
 ```
 $ loki refresh
@@ -380,6 +484,93 @@ not detected here. `loki publish` checks name ownership through GitHub, but
 that is an authorisation rule, not a signature over the bytes at install time.
 
 
+
+## Content-addressed store
+
+Every verified unpack lives in the shared store keyed by the tarball's sha256,
+under `$LOKI_STORE` (default `$LOKI_HOME/store`, or `~/.loki/store`). The store
+holds the unpacked tree and a `<sha256>.tree` sidecar with its tree digest.
+Before a package is downloaded, loki looks for a store entry whose tree still
+hashes to the recorded digest and, when the lock names an expected tree, to that
+digest too; a match is used with no network call, and a corrupt entry is
+removed and fetched again. A fresh unpack is added to the store after its
+checksum and tree digest pass, so a package is downloaded and unpacked once
+across every project on the machine. A failed store write never fails an
+install: the store is a cache.
+
+```
+$ loki store
+store /home/you/.loki/store
+9f2c… a71b… ok
+
+$ loki store clean
+     Removed 1 store entry(ies) from /home/you/.loki/store
+```
+
+`loki store` lists each entry's sha256, tree digest and whether it still
+verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
+temporary staging directories.
+
+## Searching the catalog
+
+`loki search [term]` lists the catalog's package names matching `term`
+(case-insensitive substring; no term lists every package), with the latest
+published version and the repository that claims the name:
+
+```
+$ loki search an
+ansi 0.3.0 octocat/ansi
+```
+
+`loki info <name>` shows the claim, the latest version and every published
+version with its url and sha256; the latest is marked `*`:
+
+```
+$ loki info ansi
+name    ansi
+claim   octocat/ansi
+latest  0.3.0
+versions:
+   0.1.0  https://…/ansi-0.1.0.tar.gz  …
+  * 0.3.0  https://…/ansi-0.3.0.tar.gz  …
+```
+
+Both commands use the `catalog` named by the project's `loki.toon`, or the
+default catalog outside a package. The claims ledger is read from `claims.tdm`
+beside the catalog; a catalog without one shows `-` in search and
+`(unclaimed)` in info. `loki info` refuses a name the catalog does not publish
+and names the catalog it asked.
+
+## Diagnostics
+
+`loki doctor` checks the pieces a project depends on and prints one line per
+check, `ok` or `FAIL`, with a detail that names what is broken and the command
+that repairs it. It exits 1 when any check fails:
+
+```
+$ loki doctor
+ok   compiler  4.13.0 (TANDEM=/usr/local/bin/tandem) at /usr/local/bin/tandem
+ok   store  2 entry(ies) in /home/you/.loki/store
+ok   package  app in /home/you/app
+ok   deps  2 path dependency(ies) load
+ok   lock  0 package(s), 2 path dependency(ies)
+ok   locked  no locked packages
+ok   links  no installed binaries
+ok   modules  installed modules are importable
+ok   catalog  11 entries at https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm
+doctor: 9 check(s) ok
+```
+
+The checks are: `compiler` (the selected Tandem resolves and is supported),
+`store` (no corrupt entry in the content-addressed store), `package` (the
+manifest loads), `deps` (every path dependency loads), `lock` (loki.lock exists,
+reads, and matches loki.toon and the catalog), `locked` (every locked package's
+store tree matches the lock), `links` (every declared binary has its link),
+`modules` (every installed module's entry exists), and `catalog` (the catalog
+named by the project, or the default, is reachable when the project has
+registry requirements or names a catalog). A missing lock skips the locked
+check; a missing package skips every project check. `loki doctor` does not
+resolve or write anything.
 
 ## Rolling release: there is no old loki
 
