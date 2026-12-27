@@ -33,6 +33,7 @@ fn usage(): void {
   u.line("  add <name|path>  add a registry package (pinned, or name@rolling) or a path dependency");
   u.line("  remove <name>    drop a dependency and rewrite loki.lock");
   u.line("  refresh          look every requirement up again and rewrite loki.lock");
+  u.line("  store            list the content-addressed package store (or `loki store clean`)");
   u.line("  list             print the graph in loki.lock");
   u.line("  verify           recompute every locked tree digest; apart from the rolling-release check, no network");
   u.line("");
@@ -160,6 +161,7 @@ async fn main(): number {
   // Rolling: an outdated binary answers no command but `update`.
   update.requireCurrent(BUILD);
 
+  if (command === "store") { return cmd.store(opts.words); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
 
   const picked = toolchain.resolve(opts.dir);
