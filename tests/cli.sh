@@ -449,6 +449,45 @@ else
 fi
 
 
+# ------------------------------------------------------------------- scripts
+
+mkdir -p "$work/scriptapp/src"
+printf 'name = "scriptapp"\nloki = "loki.toon"\n' > "$work/scriptapp/package.tdm"
+cat > "$work/scriptapp/loki.toon" <<'EOF'
+entry: src/main.tdm
+deps: []
+scripts[5]:
+  - name: greet
+    run: "echo hello $1"
+  - name: each
+    run: "printf '[%s]\\n' \"$@\""
+  - name: where
+    run: "pwd"
+  - name: fail
+    run: "exit 7"
+  - name: multi
+    run: "echo first; echo $1"
+EOF
+printf 'println("scriptapp");\n' > "$work/scriptapp/src/main.tdm"
+
+out=$(cd "$work/scriptapp" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -qF 'greet = echo hello $1' \
+   && printf '%s' "$out" | grep -qF 'each = printf' \
+   && printf '%s' "$out" | grep -qF 'where = pwd'; then
+  ok "script with no name lists every script and its command"
+else
+  bad "script listing gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "has no script named 'nope'"; then
+  ok "script refuses an unknown name"
+else
+  bad "unknown script gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
