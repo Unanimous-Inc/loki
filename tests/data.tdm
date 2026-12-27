@@ -12,6 +12,7 @@ import * as why from "../src/why.tdm";
 import * as tree from "../src/tree.tdm";
 import * as lint from "../src/lint.tdm";
 import * as fmt from "../src/fmt.tdm";
+import * as audit from "../src/audit.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 
@@ -452,4 +453,73 @@ fs.writeFile(fmtDir + "/loki.toon", fmtOut);
 assert(!fmt.formatFile(fmtDir + "/loki.toon").changed, "formatFile reports a canonical file unchanged");
 fs.rm(fmtDir, { recursive: true, force: true });
 
-println("data: " + String(180) + " assertions ok");
+// --- audit ----------------------------------------------------------------
+
+const auditFindings = [audit.finding("error", "lock-missing", "loki.lock is missing"), audit.finding("warning", "rolling", "g is rolling")];
+assert(audit.errors(auditFindings) === 1);
+assert(audit.warnings(auditFindings) === 1);
+assert(audit.lines(auditFindings)[0] === "error: lock-missing: loki.lock is missing", audit.lines(auditFindings)[0]);
+assert(audit.summary(auditFindings) === "audit: 1 error(s), 1 warning(s)");
+assert(audit.summary([]) === "audit: clean");
+
+const auditLock = lock.empty("https://cat.example/index.tdm");
+auditLock.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "a".repeat(64), "t".repeat(64), [mf.req("b", "0.1.0")]));
+auditLock.packages.push(lock.locked("b", "0.2.0", "https://x/b.tgz", "b".repeat(64), "u".repeat(64), []));
+auditLock.packages.push(lock.locked("orphan", "0.1.0", "https://x/o.tgz", "c".repeat(64), "v".repeat(64), []));
+auditLock.paths.push(lock.pathDep("ghost", "../ghost", "/tmp/ghost"));
+const auditRoot = manifestFor([mf.req("a", "0.1.0"), mf.req("c", "0.1.0")], "https://other.example/index.tdm", []);
+const auditLockFindings = audit.lockFindings(auditRoot, auditLock, "https://other.example/index.tdm");
+const auditCodes = audit.lines(auditLockFindings).join("\n");
+assert(contains(auditCodes, "error: catalog:"), auditCodes);
+assert(contains(auditCodes, "error: lock-missing: c 0.1.0"), auditCodes);
+assert(contains(auditCodes, "error: lock-version-transitive: a requires b 0.1.0 but 0.2.0 is locked"), auditCodes);
+assert(contains(auditCodes, "error: lock-orphan: orphan 0.1.0"), auditCodes);
+assert(contains(auditCodes, "error: path-orphan: ghost"), auditCodes);
+
+const badDigestLock = lock.empty("");
+badDigestLock.packages.push(lock.locked("bad", "latest", "http://x/b.tgz", "aa", "bb", []));
+const badDigestCodes = audit.lines(audit.digestFindings(badDigestLock)).join("\n");
+assert(contains(badDigestCodes, "error: version: bad has version 'latest'"), badDigestCodes);
+assert(contains(badDigestCodes, "error: digest-sha256: bad latest"), badDigestCodes);
+assert(contains(badDigestCodes, "error: digest-tree: bad latest"), badDigestCodes);
+assert(contains(badDigestCodes, "warning: url-insecure: bad latest"), badDigestCodes);
+const noUrlLock = lock.empty("");
+noUrlLock.packages.push(lock.locked("nourl", "0.1.0", "", "a".repeat(64), "t".repeat(64), []));
+assert(contains(audit.lines(audit.digestFindings(noUrlLock)).join("\n"), "error: url-missing: nourl 0.1.0"), "url-missing");
+
+const auditStoreLock = lock.empty("");
+auditStoreLock.packages.push(lock.locked("missing", "0.1.0", "https://x/m.tgz", "a".repeat(64), "t".repeat(64), []));
+auditStoreLock.packages.push(lock.locked("corrupt", "0.1.0", "https://x/c.tgz", "b".repeat(64), "u".repeat(64), []));
+auditStoreLock.packages.push(lock.locked("wrongtree", "0.1.0", "https://x/w.tgz", "c".repeat(64), "v".repeat(64), []));
+const auditEntries: store.Entry[] = [
+  { sha256: "b".repeat(64), tree: "u".repeat(64), valid: false },
+  { sha256: "c".repeat(64), tree: "w".repeat(64), valid: true },
+  { sha256: "d".repeat(64), tree: "x".repeat(64), valid: true },
+];
+const auditStoreCodes = audit.lines(audit.storeFindings(auditStoreLock, auditEntries, [".unpack-1"])).join("\n");
+assert(contains(auditStoreCodes, "error: store-missing: missing 0.1.0"), auditStoreCodes);
+assert(contains(auditStoreCodes, "error: store-corrupt: store entry " + "b".repeat(64)), auditStoreCodes);
+assert(contains(auditStoreCodes, "error: store-tree: store entry " + "c".repeat(64)), auditStoreCodes);
+assert(contains(auditStoreCodes, "warning: store-orphan: store entry " + "d".repeat(64)), auditStoreCodes);
+assert(contains(auditStoreCodes, "warning: store-staging: leftover store staging entry .unpack-1"), auditStoreCodes);
+
+const reproRoot = manifestFor([mf.req("g", "rolling")], "", []);
+const reproLock = lock.empty("");
+reproLock.packages.push(lock.locked("g", "0.2.0", "https://x/g.tgz", "a".repeat(64), "t".repeat(64), []));
+reproLock.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
+const reproCodes = audit.lines(audit.reproFindings(reproRoot, reproLock)).join("\n");
+assert(contains(reproCodes, "warning: rolling: g is rolling (locked 0.2.0)"), reproCodes);
+assert(contains(reproCodes, "warning: path: geometry is a path dependency at ../geometry"), reproCodes);
+
+const combined = audit.findings(auditRoot, auditLock, "https://other.example/index.tdm", auditEntries, []);
+assert(audit.errors(combined) > 0 && audit.warnings(combined) > 0, "findings combines every audit section");
+
+const stagingRoot = "/tmp/loki-staging-unit-" + String(process.pid);
+if (fs.exists(stagingRoot)) { fs.rm(stagingRoot, { recursive: true, force: true }); }
+fs.mkdir(stagingRoot + "/.unpack-x", { recursive: true });
+fs.mkdir(stagingRoot + "/.put-y", { recursive: true });
+assert(store.staging(stagingRoot).length === 2, "staging lists dot-prefixed entries");
+assert(store.staging(stagingRoot)[0] === ".put-y", store.staging(stagingRoot)[0]);
+fs.rm(stagingRoot, { recursive: true, force: true });
+
+println("data: " + String(205) + " assertions ok");
