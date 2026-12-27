@@ -70,8 +70,11 @@ export fn lookup(rootDir: string, sha256: string, expectedTree: string): string 
   if (!fs.exists(dir) || !fs.exists(sidecar)) { return ""; }
   let recorded = "";
   try { recorded = fs.readFile(sidecar).trim(); } catch (e) { recorded = ""; }
-  if (!u.isSha256(recorded)) { return ""; }
+  if (!u.isSha256(recorded)) { remove(rootDir, sha256); return ""; }
   if (expectedTree.length > 0 && recorded !== expectedTree) { return ""; }
+  let actual = "";
+  try { actual = lock.treeDigest(dir); } catch (e) { actual = ""; }
+  if (actual !== recorded) { remove(rootDir, sha256); return ""; }
   return dir;
 }
 
@@ -82,7 +85,12 @@ export fn materialize(rootDir: string, sha256: string, expectedTree: string, des
   if (cached.length === 0) { return ""; }
   if (fs.exists(dest)) { fs.rm(dest, { recursive: true, force: true }); }
   copyTree(cached, dest);
-  return lock.treeDigest(dest);
+  const tree = lock.treeDigest(dest);
+  if (expectedTree.length > 0 && tree !== expectedTree) {
+    fs.rm(dest, { recursive: true, force: true });
+    return "";
+  }
+  return tree;
 }
 
 // Copies `dir` into the store under `sha256` and records its tree digest.
@@ -139,7 +147,10 @@ export fn entries(rootDir: string): Entry[] {
   for (const name of names) {
     let recorded = "";
     try { recorded = fs.readFile(treePath(rootDir, name)).trim(); } catch (e) { recorded = ""; }
-    const valid = u.isSha256(recorded);
+    let valid = false;
+    if (u.isSha256(recorded)) {
+      try { valid = lock.treeDigest(entryPath(rootDir, name)) === recorded; } catch (e) { valid = false; }
+    }
     const e: Entry = { sha256: name, tree: recorded, valid: valid };
     out.push(e);
   }
