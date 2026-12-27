@@ -1,0 +1,236 @@
+// `loki audit`: an offline audit of the lockfile, the shared store and the
+// installed link farm. It reports every finding it can in one run, with a
+// stable code, and never resolves, fetches or writes anything.
+
+import { Manifest, Req } from "./manifest.tdm";
+import { Lock, Locked, PathDep } from "./lock.tdm";
+import { Entry } from "./store.tdm";
+import * as lock from "./lock.tdm";
+import * as mf from "./manifest.tdm";
+import * as u from "./util.tdm";
+
+export interface Finding {
+  severity: string; // "error" | "warning"
+  code: string;
+  message: string;
+}
+
+export fn finding(severity: string, code: string, message: string): Finding {
+  return { severity: severity, code: code, message: message };
+}
+
+export fn errors(items: Finding[]): f64 {
+  let n = 0;
+  for (const f of items) {
+    if (f.severity === "error") { n = n + 1; }
+  }
+  return n;
+}
+
+export fn warnings(items: Finding[]): f64 {
+  let n = 0;
+  for (const f of items) {
+    if (f.severity === "warning") { n = n + 1; }
+  }
+  return n;
+}
+
+export fn lines(items: Finding[]): string[] {
+  const out: string[] = [];
+  for (const f of items) {
+    out.push(f.severity + ": " + f.code + ": " + f.message);
+  }
+  return out;
+}
+
+export fn summary(items: Finding[]): string {
+  const e = errors(items);
+  const w = warnings(items);
+  if (e === 0 && w === 0) { return "audit: clean"; }
+  return "audit: " + String(e) + " error(s), " + String(w) + " warning(s)";
+}
+
+fn contains(items: string[], name: string): boolean {
+  for (const item of items) {
+    if (item === name) { return true; }
+  }
+  return false;
+}
+
+// Every lock consistency problem, not just the first one `lock.check` returns:
+// catalog mismatch, missing or unsatisfied requirements, orphan packages and
+// path markers that no longer match `deps`.
+export fn lockFindings(root: Manifest, l: Lock, catalog: string): Finding[] {
+  const out: Finding[] = [];
+  if (root.catalog.length > 0 && l.catalog !== root.catalog) {
+    out.push(finding("error", "catalog", "the catalog is " + root.catalog + " in loki.toon but " + l.catalog + " in loki.lock"));
+  } else if (root.catalog.length === 0 && l.catalog.length > 0 && l.catalog !== catalog) {
+    out.push(finding("error", "catalog", "the catalog is " + catalog + " by default but " + l.catalog + " in loki.lock"));
+  }
+
+  const reachable: string[] = [];
+  const queue: string[] = [];
+  for (const r of root.requires) {
+    if (!lock.has(l, r.name)) {
+      out.push(finding("error", "lock-missing", r.name + " " + r.version + " is required in loki.toon but not locked"));
+      continue;
+    }
+    const entry = lock.find(l, r.name);
+    if (!lock.satisfies(r.version, entry.version)) {
+      out.push(finding("error", "lock-version", r.name + " " + r.version + " is required in loki.toon but " + entry.version + " is locked"));
+    }
+    if (!contains(reachable, r.name)) {
+      reachable.push(r.name);
+      queue.push(r.name);
+    }
+  }
+  let pos = 0;
+  while (pos < queue.length) {
+    const name = queue[pos];
+    pos = pos + 1;
+    const p = lock.find(l, name);
+    for (const r of p.requires) {
+      if (!lock.has(l, r.name)) {
+        out.push(finding("error", "lock-missing-transitive", p.name + " requires " + r.name + " " + r.version + " but it is not locked"));
+        continue;
+      }
+      const dep = lock.find(l, r.name);
+      if (!lock.satisfies(r.version, dep.version)) {
+        out.push(finding("error", "lock-version-transitive", p.name + " requires " + r.name + " " + r.version + " but " + dep.version + " is locked"));
+      }
+      if (!contains(reachable, r.name)) {
+        reachable.push(r.name);
+        queue.push(r.name);
+      }
+    }
+  }
+  for (const p of l.packages) {
+    if (!contains(reachable, p.name)) {
+      out.push(finding("error", "lock-orphan", p.name + " " + p.version + " is locked but nothing requires it"));
+    }
+  }
+
+  const depNames: string[] = [];
+  for (const dir of root.depDirs) {
+    let name = "";
+    try { name = mf.load(dir).name; } catch (e) { name = ""; }
+    if (name.length === 0) { continue; }
+    depNames.push(name);
+    let marked = false;
+    for (const p of l.paths) {
+      if (p.name === name) { marked = true; break; }
+    }
+    if (!marked) {
+      out.push(finding("error", "path-missing", "the path dependency " + name + " is not in loki.lock"));
+    }
+  }
+  for (const p of l.paths) {
+    if (!contains(depNames, p.name)) {
+      out.push(finding("error", "path-orphan", p.name + " is locked as a path dependency but is not in deps"));
+    }
+  }
+  return out;
+}
+
+// Digest and URL shapes for every locked package.
+export fn digestFindings(l: Lock): Finding[] {
+  const out: Finding[] = [];
+  for (const p of l.packages) {
+    if (!mf.isVersion(p.version)) {
+      out.push(finding("error", "version", p.name + " has version '" + p.version + "', which is not X.Y.Z"));
+    }
+    if (!u.isSha256(p.sha256)) {
+      out.push(finding("error", "digest-sha256", p.name + " " + p.version + " has a malformed sha256 digest '" + p.sha256 + "'"));
+    }
+    if (!u.isSha256(p.tree)) {
+      out.push(finding("error", "digest-tree", p.name + " " + p.version + " has a malformed tree digest '" + p.tree + "'"));
+    }
+    if (p.url.length === 0) {
+      out.push(finding("error", "url-missing", p.name + " " + p.version + " has no url in loki.lock"));
+    } else if (!u.startsWith(p.url, "https://")) {
+      out.push(finding("warning", "url-insecure", p.name + " " + p.version + " url is not https: " + p.url));
+    }
+  }
+  return out;
+}
+
+fn entryIndex(entries: Entry[], sha: string): f64 {
+  const key = sha.toLowerCase();
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].sha256.toLowerCase() === key) { return i; }
+  }
+  return -1;
+}
+
+// Store integrity: every locked package has a verifying entry whose tree
+// matches the lock, every corrupt entry is named, and unreferenced entries and
+// leftover staging directories are called out.
+export fn storeFindings(l: Lock, entries: Entry[], staging: string[]): Finding[] {
+  const out: Finding[] = [];
+  const referenced: string[] = [];
+  for (const p of l.packages) {
+    const key = p.sha256.toLowerCase();
+    referenced.push(key);
+    const at = entryIndex(entries, key);
+    if (at < 0) {
+      out.push(finding("error", "store-missing", p.name + " " + p.version + " is locked but store entry " + key + " is missing; run `loki install`"));
+      continue;
+    }
+    const e = entries[at];
+    if (!e.valid) {
+      out.push(finding("error", "store-corrupt", "store entry " + key + " for " + p.name + " " + p.version + " does not verify; run `loki install`"));
+      continue;
+    }
+    if (e.tree !== p.tree) {
+      out.push(finding("error", "store-tree", "store entry " + key + " for " + p.name + " " + p.version + " has tree " + e.tree + ", lock says " + p.tree + "; run `loki install`"));
+    }
+  }
+  for (const e of entries) {
+    if (!e.valid) {
+      if (!contains(referenced, e.sha256.toLowerCase())) {
+        out.push(finding("error", "store-corrupt", "store entry " + e.sha256 + " does not verify; run `loki store clean`"));
+      }
+      continue;
+    }
+    if (!contains(referenced, e.sha256.toLowerCase())) {
+      out.push(finding("warning", "store-orphan", "store entry " + e.sha256 + " is not referenced by loki.lock; `loki store clean` removes it"));
+    }
+  }
+  for (const name of staging) {
+    out.push(finding("warning", "store-staging", "leftover store staging entry " + name + "; `loki store clean` removes it"));
+  }
+  return out;
+}
+
+// Reproducibility and trust hazards: rolling requirements, path dependencies
+// whose trees cannot be verified, and locked packages whose requirements roll.
+export fn reproFindings(root: Manifest, l: Lock): Finding[] {
+  const out: Finding[] = [];
+  for (const r of root.requires) {
+    if (mf.isRolling(r.version)) {
+      let resolved = "";
+      if (lock.has(l, r.name)) { resolved = lock.find(l, r.name).version; }
+      out.push(finding("warning", "rolling", r.name + " is rolling" + (resolved.length > 0 ? " (locked " + resolved + ")" : "") + "; a rolling dependency can change under a build"));
+    }
+  }
+  for (const p of l.packages) {
+    for (const r of p.requires) {
+      if (mf.isRolling(r.version)) {
+        out.push(finding("warning", "rolling", p.name + " requires " + r.name + " rolling; a rolling dependency can change under a build"));
+      }
+    }
+  }
+  for (const p of l.paths) {
+    out.push(finding("warning", "path", p.name + " is a path dependency at " + p.path + "; its tree is not verified"));
+  }
+  return out;
+}
+
+export fn findings(root: Manifest, l: Lock, catalog: string, entries: Entry[], staging: string[]): Finding[] {
+  const out: Finding[] = [];
+  for (const f of lockFindings(root, l, catalog)) { out.push(f); }
+  for (const f of digestFindings(l)) { out.push(f); }
+  for (const f of storeFindings(l, entries, staging)) { out.push(f); }
+  for (const f of reproFindings(root, l)) { out.push(f); }
+  return out;
+}
