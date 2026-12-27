@@ -1005,6 +1005,83 @@ else
   bad "LOKI_STORE override" "$out"
 fi
 
+# ------------------------------------------------------------ catalog search and info
+
+printf '# claims\nhello octocat/hello\ngizmo octocat/gizmo\n' > "$work/repo/claims.tdm"
+
+out=$("$loki" search hello 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^hello 0.3.0 octocat/hello$'; then
+  ok "search names the latest version and claim of a matching package"
+else
+  bad "search hello gave status $status" "$out"
+fi
+
+out=$("$loki" search 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^base 0.2.0 -$' \
+   && printf '%s' "$out" | grep -q '^hello 0.3.0 octocat/hello$'; then
+  ok "search with no term lists every package, unclaimed ones with a dash"
+else
+  bad "search with no term gave status $status" "$out"
+fi
+
+out=$("$loki" search o 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^gizmo ' \
+   && printf '%s' "$out" | grep -q '^hello ' && printf '%s' "$out" | grep -q '^toolpkg '; then
+  ok "search matches a substring across package names"
+else
+  bad "search o gave status $status" "$out"
+fi
+
+out=$("$loki" search zzz 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "no packages match 'zzz'"; then
+  ok "search reports no matches without failing"
+else
+  bad "search zzz gave status $status" "$out"
+fi
+
+out=$("$loki" info hello 2>&1)
+status=$?
+order=$(printf '%s\n' "$out" | grep -E '^  [ *] [0-9]' | sed 's/^  [ *] //; s/  .*//' | tr '\n' ' ')
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^name    hello$' \
+   && printf '%s' "$out" | grep -q '^claim   octocat/hello$' \
+   && printf '%s' "$out" | grep -q '^latest  0.3.0$' \
+   && printf '%s' "$out" | grep -q '\* 0.3.0' \
+   && [ "$order" = "0.1.0 0.2.0 0.3.0 " ]; then
+  ok "info shows the claim, latest version and every version in order"
+else
+  bad "info hello gave status $status (order '$order')" "$out"
+fi
+
+out=$("$loki" info nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'nope is not in'; then
+  ok "info refuses a name the catalog does not publish"
+else
+  bad "info nope gave status $status" "$out"
+fi
+
+out=$("$loki" info 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'needs a package name'; then
+  ok "info with no name says what it needs"
+else
+  bad "info with no name gave status $status" "$out"
+fi
+
+mv "$work/repo/claims.tdm" "$work/repo/claims.tdm.hidden"
+out=$("$loki" info hello 2>&1)
+status=$?
+mv "$work/repo/claims.tdm.hidden" "$work/repo/claims.tdm"
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^claim   (unclaimed)$'; then
+  ok "info treats a missing claims ledger as unclaimed"
+else
+  bad "info without claims gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
