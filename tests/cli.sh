@@ -1639,6 +1639,22 @@ else
   bad "tree with no lock gave status $status" "$out"
 fi
 
+cp package.tdm package.tdm.before
+if grep -q '^require = ' package.tdm; then
+  sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
+else
+  printf 'require = [{ name = "hello", version = "0.2.0" }]\n' >> package.tdm
+fi
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  hello 0.2.0  direct (not locked)$'; then
+  ok "tree marks a direct requirement that is not locked"
+else
+  bad "tree with an unlocked requirement gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in
