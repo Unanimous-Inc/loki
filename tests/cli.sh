@@ -697,6 +697,26 @@ else
   bad "clean with nothing gave status $status" "$out"
 fi
 
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && "$loki" clean --profile dev 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev' \
+   && [ ! -d "$work/ws/cleanapp/build/dev" ] && [ -d "$work/ws/cleanapp/.loki" ] \
+   && [ -f "$work/ws/cleanapp/.loki/lib/tool/package.tdm" ]; then
+  ok "clean --profile removes only that profile's build and leaves .loki alone"
+else
+  bad "clean --profile dev gave status $status" "$out; $(ls -la "$work/ws/cleanapp" "$work/ws/cleanapp/.loki" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && "$loki" clean --profile release 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean' \
+   && [ -d "$work/ws/cleanapp/.loki" ]; then
+  ok "clean --profile reports nothing when that profile is absent"
+else
+  bad "clean --profile release gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
