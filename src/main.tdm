@@ -37,6 +37,10 @@ fn usage(): void {
   u.line("  list             print the graph in loki.lock");
   u.line("  verify           recompute every locked tree digest; apart from the rolling-release check, no network");
   u.line("");
+  u.line("Catalog");
+  u.line("  search [term]    search the catalog for package names");
+  u.line("  info <name>      show a package's versions, claim and latest release");
+  u.line("");
   u.line("Tandem versions");
   u.line("  tandem install <version|latest>  download and install a Tandem release into ~/.loki/tandem");
   u.line("  tandem list                      installed versions, with the default and project choice");
@@ -162,6 +166,8 @@ async fn main(): number {
   update.requireCurrent(BUILD);
 
   if (command === "store") { return cmd.store(opts.words); }
+  if (command === "search") { return cmd.searchCmd(opts.dir, opts.words); }
+  if (command === "info") { return cmd.infoCmd(opts.dir, opts.words); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
 
   const picked = toolchain.resolve(opts.dir);
