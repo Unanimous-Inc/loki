@@ -16,12 +16,12 @@
 export interface V {
   kind: string;    // "str" | "num" | "bool" | "obj" | "arr" | "none"
   str: string;
-  num: number;
+  num: f64;
   bool: boolean;
   items: V[];      // array elements, or an object's values
   keys: string[];  // an object's keys, parallel to items
-  start: number;   // offset of the value's first byte in the source
-  end: number;     // offset one past its last byte
+  start: f64;   // offset of the value's first byte in the source
+  end: f64;     // offset one past its last byte
 }
 
 export interface Entry {
@@ -46,7 +46,7 @@ export fn strV(s: string): V {
   return { kind: "str", str: s, num: 0, bool: false, items: [], keys: [], start: 0, end: 0 };
 }
 
-export fn numV(n: number): V {
+export fn numV(n: f64): V {
   return { kind: "num", str: "", num: n, bool: false, items: [], keys: [], start: 0, end: 0 };
 }
 
@@ -90,7 +90,7 @@ export fn set(v: V, key: string, value: V): void {
   put(v, key, value);
 }
 
-// `strOf` reads a string or a number as text; anything else answers the
+// `strOf` reads a string or a f64 as text; anything else answers the
 // fallback, so a caller never has to ask the node's kind first.
 export fn strOf(v: V, fallback: string): string {
   if (v.kind === "str") { return v.str; }
@@ -145,58 +145,58 @@ fn escape(s: string): string {
 
 export class Reader {
   text: string = "";
-  i: number = 0;
-  line: number = 1;
-  col: number = 1;
+  i: f64 = 0;
+  line: f64 = 1;
+  col: f64 = 1;
   file: string = "";
 
-  init(text: string, file: string): void {
-    this.text = text;
-    this.file = file;
+  init(self: Reader, text: string, file: string): void  {
+    self.text = text;
+    self.file = file;
   }
 
-  atEnd(): boolean { return this.i >= this.text.length; }
+  atEnd(self: Reader): boolean  { return self.i >= self.text.length; }
 
-  peek(): string {
-    if (this.i >= this.text.length) { return ""; }
-    return this.text[this.i];
+  peek(self: Reader): string  {
+    if (self.i >= self.text.length) { return ""; }
+    return self.text[self.i];
   }
 
-  next(): string {
-    const c = this.text[this.i];
-    this.i = this.i + 1;
-    if (c === "\n") { this.line = this.line + 1; this.col = 1; }
-    else { this.col = this.col + 1; }
+  next(self: Reader): string  {
+    const c = self.text[self.i];
+    self.i = self.i + 1;
+    if (c === "\n") { self.line = self.line + 1; self.col = 1; }
+    else { self.col = self.col + 1; }
     return c;
   }
 
-  where(): string { return this.file + ":" + this.line + ":" + this.col; }
+  where(self: Reader): string  { return self.file + ":" + self.line + ":" + self.col; }
 
-  fail(msg: string): void {
-    throw new Error(this.where() + ": " + msg);
+  fail(self: Reader, msg: string): void  {
+    throw new Error(self.where() + ": " + msg);
   }
 
   // Spaces, tabs, newlines and comments; commas are separators and are taken
   // by the collection parsers, so a trailing comma is allowed and a missing one
   // is too.
-  space(): void {
+  space(self: Reader): void  {
     for (;;) {
-      const c = this.peek();
-      if (c === " " || c === "\t" || c === "\r" || c === "\n") { this.next(); continue; }
+      const c = self.peek();
+      if (c === " " || c === "\t" || c === "\r" || c === "\n") { self.next(); continue; }
       if (c === "#") {
-        while (!this.atEnd() && this.peek() !== "\n") { this.next(); }
+        while (!self.atEnd() && self.peek() !== "\n") { self.next(); }
         continue;
       }
       return;
     }
   }
 
-  sep(): void {
-    this.space();
-    if (this.peek() === ",") { this.next(); }
+  sep(self: Reader): void  {
+    self.space();
+    if (self.peek() === ",") { self.next(); }
   }
 
-  isKeyByte(c: string): boolean {
+  isKeyByte(self: Reader, c: string): boolean  {
     if (c === "") { return false; }
     const code = c.charCodeAt(0);
     if (code >= 97 && code <= 122) { return true; }   // a-z
@@ -205,23 +205,23 @@ export class Reader {
     return c === "_" || c === "-" || c === "." || c === "/" || c === "@" || c === ":";
   }
 
-  key(): string {
+  key(self: Reader): string  {
     let out = "";
-    while (this.isKeyByte(this.peek())) { out = out + this.next(); }
-    if (out.length === 0) { this.fail("expected a key, found '" + this.peek() + "'"); }
+    while (self.isKeyByte(self.peek())) { out = out + self.next(); }
+    if (out.length === 0) { self.fail("expected a key, found '" + self.peek() + "'"); }
     return out;
   }
 
-  string(): string {
-    if (this.peek() !== "\"") { this.fail("expected a quoted string"); }
-    this.next();
+  string(self: Reader): string  {
+    if (self.peek() !== "\"") { self.fail("expected a quoted string"); }
+    self.next();
     let out = "";
     for (;;) {
-      if (this.atEnd()) { this.fail("unterminated string"); }
-      const c = this.next();
+      if (self.atEnd()) { self.fail("unterminated string"); }
+      const c = self.next();
       if (c === "\"") { return out; }
       if (c !== "\\") { out = out + c; continue; }
-      const e = this.next();
+      const e = self.next();
       if (e === "n") { out = out + "\n"; }
       else if (e === "t") { out = out + "\t"; }
       else if (e === "r") { out = out + "\r"; }
@@ -232,100 +232,100 @@ export class Reader {
     return out;
   }
 
-  number(): V {
-    const start = this.i;
+  num(self: Reader): V {
+    const start = self.i;
     let text = "";
-    if (this.peek() === "-" || this.peek() === "+") { text = text + this.next(); }
+    if (self.peek() === "-" || self.peek() === "+") { text = text + self.next(); }
     let digits = 0;
     let dot = false;
     for (;;) {
-      const c = this.peek();
+      const c = self.peek();
       const code = c === "" ? 0 : c.charCodeAt(0);
-      if (code >= 48 && code <= 57) { digits = digits + 1; text = text + this.next(); continue; }
-      if (c === "." && !dot) { dot = true; text = text + this.next(); continue; }
+      if (code >= 48 && code <= 57) { digits = digits + 1; text = text + self.next(); continue; }
+      if (c === "." && !dot) { dot = true; text = text + self.next(); continue; }
       break;
     }
-    if (digits === 0) { this.i = start; this.fail("expected a number"); }
+    if (digits === 0) { self.i = start; self.fail("expected a f64"); }
     const v: V = numV(Number(text));
     v.start = start;
-    v.end = this.i;
+    v.end = self.i;
     return v;
   }
 
-  value(): V {
-    this.space();
-    const start = this.i;
-    const c = this.peek();
+  value(self: Reader): V  {
+    self.space();
+    const start = self.i;
+    const c = self.peek();
     if (c === "\"") {
-      const s = this.string();
+      const s = self.string();
       const v = strV(s);
       v.start = start;
-      v.end = this.i;
+      v.end = self.i;
       return v;
     }
-    if (c === "[" ) { return this.array(); }
-    if (c === "{") { return this.object(); }
+    if (c === "[" ) { return self.array(); }
+    if (c === "{") { return self.object(); }
     if (c === "-" || c === "+" || (c !== "" && c.charCodeAt(0) >= 48 && c.charCodeAt(0) <= 57)) {
-      return this.number();
+      return self.num();
     }
-    if (this.isKeyByte(c)) {
-      const word = this.key();
-      if (word === "true") { const v = boolV(true); v.start = start; v.end = this.i; return v; }
-      if (word === "false") { const v = boolV(false); v.start = start; v.end = this.i; return v; }
-      if (word === "null") { const v = none(); v.start = start; v.end = this.i; return v; }
-      this.fail("expected a value, found '" + word + "'");
+    if (self.isKeyByte(c)) {
+      const word = self.key();
+      if (word === "true") { const v = boolV(true); v.start = start; v.end = self.i; return v; }
+      if (word === "false") { const v = boolV(false); v.start = start; v.end = self.i; return v; }
+      if (word === "null") { const v = none(); v.start = start; v.end = self.i; return v; }
+      self.fail("expected a value, found '" + word + "'");
     }
-    this.fail("expected a value, found '" + c + "'");
+    self.fail("expected a value, found '" + c + "'");
     return none();
   }
 
-  array(): V {
+  array(self: Reader): V  {
     const v: V = arrV([]);
-    v.start = this.i;
-    this.next();
+    v.start = self.i;
+    self.next();
     for (;;) {
-      this.space();
-      if (this.atEnd()) { this.fail("unterminated array"); }
-      if (this.peek() === "]") { this.next(); break; }
-      v.items.push(this.value());
-      this.sep();
+      self.space();
+      if (self.atEnd()) { self.fail("unterminated array"); }
+      if (self.peek() === "]") { self.next(); break; }
+      v.items.push(self.value());
+      self.sep();
     }
-    v.end = this.i;
+    v.end = self.i;
     return v;
   }
 
-  object(): V {
+  object(self: Reader): V  {
     const v: V = objV();
-    v.start = this.i;
-    this.next();
-    fieldsOf(this, v);
-    v.end = this.i;
+    v.start = self.i;
+    self.next();
+    fieldsOf(self, v);
+    v.end = self.i;
     return v;
   }
 
   // A whole file: `key = value` entries and `key "name" { ... }` blocks.
-  doc(): Doc {
+  doc(self: Reader): Doc  {
     const root: V = objV();
     const entries: Entry[] = [];
     for (;;) {
-      this.space();
-      if (this.atEnd()) { break; }
-      if (this.peek() === "}") { this.fail("unexpected '}'"); }
-      const k = this.key();
-      this.space();
-      if (this.peek() === "=") {
-        this.next();
-        const v = this.value();
+      self.space();
+      if (self.atEnd()) { break; }
+      if (self.peek() === "}") { self.fail("unexpected '}'"); }
+      const k = self.key();
+      self.space();
+      if (self.peek() === "=") {
+        self.next();
+        const v = self.value();
         put(root, k, v);
         entries.push(entry(k, v));
-        this.sep();
+        self.sep();
         continue;
       }
-      if (this.peek() === "\"") {
-        const name = this.string();
-        this.space();
-        if (this.peek() !== "{") { this.fail("expected '{' after block name '" + name + "'"); }
-        const v: V = this.object();
+      if (self.peek() === "\"") {
+        const name = self.string();
+        self.space();
+        if (self.peek() !== "{") { self.fail("expected '{' after block name '" + name + "'"); }
+        const v: V = self.object();
         set(v, "name", strV(name));
         const list = field(root, k);
         let target: V = list;
@@ -335,10 +335,10 @@ export class Reader {
           entries.push(entry(k, target));
         }
         target.items.push(v);
-        this.sep();
+        self.sep();
         continue;
       }
-      this.fail("expected '=' or a block after key '" + k + "'");
+      self.fail("expected '=' or a block after key '" + k + "'");
     }
     return { root: root, entries: entries };
   }

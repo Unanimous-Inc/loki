@@ -101,7 +101,7 @@ fn hashFor(sums: string, asset: string): string {
   return "";
 }
 
-export fn run(build: string, force: boolean, words: string[]): number {
+export fn run(build: string, force: boolean, words: string[]): f64 {
   const base = site();
   const name = archiveName();
 
