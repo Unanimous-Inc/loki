@@ -131,6 +131,29 @@ assert(u.secs(26) === "0.03");
 assert(u.secs(1157) === "1.16");
 
 
+// --- archive entries and digests ------------------------------------------
+
+assert(u.isSha256("a".repeat(64)));
+assert(u.isSha256("0123456789abcdef".repeat(4)));
+assert(!u.isSha256("a".repeat(63)));
+assert(!u.isSha256("g".repeat(64)));
+assert(!u.isSha256(""));
+assert(!u.unsafeTarPath("src/main.tdm"));
+assert(!u.unsafeTarPath("./src/main.tdm"));
+assert(!u.unsafeTarPath(""));
+assert(u.unsafeTarPath("/etc/passwd"));
+assert(u.unsafeTarPath("../outside"));
+assert(u.unsafeTarPath("a/../../b"));
+assert(u.unsafeTarPath("a/../b"));
+assert(u.tarEntryAllowed("-"));
+assert(u.tarEntryAllowed("d"));
+assert(!u.tarEntryAllowed("l"));
+assert(!u.tarEntryAllowed("h"));
+assert(!u.tarEntryAllowed("p"));
+assert(!u.tarEntryAllowed("c"));
+assert(!u.tarEntryAllowed("b"));
+assert(!u.tarEntryAllowed(""));
+
 // --- the catalog ----------------------------------------------------------
 
 const cat = catalog.parse(

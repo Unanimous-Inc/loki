@@ -6,6 +6,7 @@ export interface Out {
   out: string;
   err: string;
   started: boolean;
+  timedOut: boolean;
 }
 
 export fn sha(text: string): string {
@@ -168,16 +169,85 @@ export fn pad2(n: number): string {
 }
 
 // A child run to completion with its output captured, for the short probes a
-// command makes about its environment (`tandem --version`).
-export fn capture(cmd: string, args: string[], cwd: string): Out {
-  const r = os.spawnSync(cmd, args, { cwd: cwd });
+// command makes about its environment (`tandem --version`). A timeout of 0
+// waits as long as the child needs.
+export fn captureTimeout(cmd: string, args: string[], cwd: string, ms: number): Out {
+  const r = os.spawnSync(cmd, args, { cwd: cwd, timeout: ms });
   const out: Out = {
     code: r.status === null ? 1 : r.status,
     out: r.stdout === null ? "" : r.stdout,
     err: r.stderr === null ? "" : r.stderr,
     started: r.error === null || r.error === undefined,
+    timedOut: r.timedOut === true,
   };
   return out;
+}
+
+export fn capture(cmd: string, args: string[], cwd: string): Out {
+  return captureTimeout(cmd, args, cwd, 0);
+}
+
+export fn isSha256(s: string): boolean {
+  if (s.length !== 64) { return false; }
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const digit = c >= "0" && c <= "9";
+    const lower = c >= "a" && c <= "f";
+    const upper = c >= "A" && c <= "F";
+    if (!digit && !lower && !upper) { return false; }
+  }
+  return true;
+}
+
+export fn unsafeTarPath(entry: string): boolean {
+  if (entry.length === 0) { return false; }
+  if (entry[0] === "/") { return true; }
+  for (const part of entry.split("/")) {
+    if (part === "..") { return true; }
+  }
+  return false;
+}
+
+export fn tarEntryAllowed(kind: string): boolean {
+  return kind === "-" || kind === "d";
+}
+
+fn listingLines(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    if (raw.length > 0) { out.push(raw); }
+  }
+  return out;
+}
+
+// Reads the archive's entry list twice: names from -tzf (one per line) and
+// types from -tvzf (the first column). Refuses an entry outside the archive,
+// and any entry that is not a regular file or directory -- a symlink or
+// hardlink can point outside the directory the archive is unpacked into.
+export fn checkTar(tarPath: string, label: string, cwd: string): void {
+  const names = capture("tar", ["-tzf", tarPath], cwd);
+  if (names.code !== 0) {
+    throw new Error("cannot read the tarball for " + label + ": " + names.err.trim());
+  }
+  const verbose = capture("tar", ["-tvzf", tarPath], cwd);
+  if (verbose.code !== 0) {
+    throw new Error("cannot read the tarball for " + label + ": " + verbose.err.trim());
+  }
+  const entries = listingLines(names.out);
+  const kinds = listingLines(verbose.out);
+  if (entries.length !== kinds.length) {
+    throw new Error("cannot read the tarball for " + label + ": the name and type listings disagree");
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (unsafeTarPath(entry)) {
+      throw new Error("refusing to unpack " + label + ": the tarball names `" + entry + "`, outside its directory");
+    }
+    const kind = kinds[i].length > 0 ? kinds[i][0] : "";
+    if (!tarEntryAllowed(kind)) {
+      throw new Error("refusing to unpack " + label + ": the tarball holds `" + entry + "`, which is not a regular file or directory");
+    }
+  }
 }
 
 // A child that inherits this terminal, for the program the user asked to run.
