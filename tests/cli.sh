@@ -590,6 +590,21 @@ else
   bad "install did not repair the tampered tree" "$out"
 fi
 
+# A locked registry package is built through the graph: the project has no
+# path dependency, only a fetched vendor/hello the compiler resolves the bare
+# import against.
+mkdir -p "$work/regapp"
+printf 'name = "regapp"\nentry = "main.tdm"\ndeps = []\nrequire = [{ name = "hello", version = "0.2.0" }]\ncatalog = "http://127.0.0.1:%s/index.tdm"\n' "$port" \
+  > "$work/regapp/package.tdm"
+printf 'import { hi } from "hello";\nprintln(hi());\n' > "$work/regapp/main.tdm"
+out=$(cd "$work/regapp" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/regapp/vendor/hello/package.tdm" ]; then
+  ok "install fetches a locked registry package into vendor/"
+else
+  bad "install of regapp gave status $status" "$out"
+fi
+
 out=$("$loki" add bad 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && [ ! -d vendor/bad ]; then
