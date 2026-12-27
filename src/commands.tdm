@@ -1002,6 +1002,53 @@ export fn infoCmd(dir: string, words: string[]): number {
   return 0;
 }
 
+async fn doctorProject(root: Manifest, opts: Options, checks: doc.Check[]): number {
+  const depManifests: Manifest[] = [];
+  const depProblems: string[] = [];
+  for (const d of root.depDirs) {
+    try {
+      depManifests.push(mf.load(d));
+    } catch (e) {
+      depProblems.push(doc.reason(e));
+    }
+  }
+  if (depProblems.length > 0) {
+    checks.push(doc.check("deps", false, depProblems.join("; ")));
+  } else if (depManifests.length === 0) {
+    checks.push(doc.check("deps", true, "no path dependencies"));
+  } else {
+    checks.push(doc.check("deps", true, String(depManifests.length) + " path dependency(ies) load"));
+  }
+
+  let current: Lock = lock.empty(root.catalog);
+  let haveLock = false;
+  if (!lock.exists(root.dir)) {
+    checks.push(doc.check("lock", false, "loki.lock is missing; run `loki install`"));
+  } else {
+    try {
+      current = lock.read(root.dir);
+      haveLock = true;
+    } catch (e) {
+      checks.push(doc.check("lock", false, doc.reason(e)));
+    }
+  }
+  if (haveLock) {
+    let problem = "";
+    try {
+      problem = lock.check(root, current, registry.catalogUrl(root));
+    } catch (e) {
+      problem = doc.reason(e);
+    }
+    if (problem.length > 0) {
+      checks.push(doc.check("lock", false, problem));
+    } else {
+      checks.push(doc.check("lock", true, String(current.packages.length) + " package(s), " + String(current.paths.length) + " path dependency(ies)"));
+    }
+  }
+
+  return 0;
+}
+
 export async fn doctor(opts: Options): number {
   const checks: doc.Check[] = [];
   const dir = opts.dir;
@@ -1041,6 +1088,7 @@ export async fn doctor(opts: Options): number {
     }
     if (root !== null) {
       checks.push(doc.check("package", true, root.name + " in " + root.dir));
+      await doctorProject(root, opts, checks);
     }
   }
 
