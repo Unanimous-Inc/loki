@@ -698,7 +698,7 @@ mkfake() {
   dir="$work/repo/tandems/$v"
   mkdir -p "$dir/bin" "$dir/runtime"
   if [ "$v" = "4.13.0" ]; then
-    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nexec "%s" "$@"\n' "$v" "$real_tandem" > "$dir/bin/tandem"
+    printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nprintf "%%s\\n" "$*" >> "%s"\nunset TANDEM_RUNTIME\nexec "%s" "$@"\n' "$v" "$work/tandem-4.13.0-used" "$real_tandem" > "$dir/bin/tandem"
   else
     printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\necho "tandem %s cannot build" >&2; exit 1\n' "$v" "$v" > "$dir/bin/tandem"
   fi
@@ -754,7 +754,8 @@ else
 fi
 out=$(TANDEM= "$loki" build -j2 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished dev'; then
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Finished dev' \
+   && [ -f "$work/tandem-4.13.0-used" ] && grep -q '^build ' "$work/tandem-4.13.0-used"; then
   ok "a build uses the project-selected tandem from .tandem-version"
 else
   bad "build with the project-selected tandem gave status $status" "$out"
