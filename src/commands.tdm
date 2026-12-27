@@ -498,6 +498,13 @@ fn auditLoaded(root: Manifest, opts: Options): f64 {
     }
   }
   if (haveLock) {
+    try {
+      if (lock.render(current) !== fs.readFile(lock.fileName(opts.dir))) {
+        findings.push(audit.finding("warning", "lock-format", "loki.lock is not in canonical form; run `loki install`"));
+      }
+    } catch (e) {
+      findings.push(audit.finding("error", "lock-parse", doc.reason(e)));
+    }
     const entries = st.entries(st.root());
     const staging = st.staging(st.root());
     for (const f of audit.findings(root, current, registry.catalogUrl(root), entries, staging)) {

@@ -2082,6 +2082,16 @@ else
   bad "audit with comments gave status $status" "$out"
 fi
 
+mkaudit "$work/auditlockfmt" auditlockfmt
+printf 'lockfile = 1\ncatalog = ""\n\n' > "$work/auditlockfmt/loki.lock"
+out=$(cd "$work/auditlockfmt" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^warning: lock-format: loki.lock is not in canonical form; run `loki install`$'; then
+  ok "audit warns when loki.lock is not canonical"
+else
+  bad "audit on a non-canonical lock gave status $status" "$out"
+fi
+
 mkaudit "$work/auditnolock" auditnolock
 out=$(cd "$work/auditnolock" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
 status=$?

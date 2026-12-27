@@ -613,6 +613,8 @@ It checks:
 - **lock consistency** — catalog mismatch, every direct and transitive
   requirement present and satisfied, no locked package that nothing requires,
   and path markers that match `deps`;
+- **lock form** — a warning when `loki.lock` is not in canonical form
+  (`loki install` rewrites it);
 - **digest and URL shapes** — `X.Y.Z` versions, 64-hex `sha256` and `tree`
   digests, a url on every package, and a warning for a non-https url;
 - **store integrity** — every locked package has a verifying store entry whose
