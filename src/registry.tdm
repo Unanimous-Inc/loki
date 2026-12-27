@@ -217,6 +217,29 @@ export fn resolve(root: Manifest, previous: Lock, refresh: boolean): Lock {
   return out;
 }
 
+// Installs the locked packages from `loki.lock` without consulting the
+// catalog: every package whose vendor tree is missing or does not match the
+// lock is fetched from the URL and digest the lock records, and the unpacked
+// tree must hash to the locked tree before it replaces anything. Every tree
+// is staged before any is committed, so a failed download leaves vendor/ as
+// it was.
+export fn installLocked(root: Manifest, locked: Lock): void {
+  const staged: Staged[] = [];
+  try {
+    for (const p of locked.packages) {
+      const vendored = u.join(root.dir, "vendor/" + p.name);
+      if (fs.exists(u.join(vendored, "package.tdm")) && lock.treeDigest(vendored) === p.tree) {
+        continue;
+      }
+      staged.push(stage(root.dir, p.name, p.url, p.sha256, p.tree));
+    }
+  } catch (e) {
+    discard(staged);
+    throw e;
+  }
+  for (const s of staged) { commit(root.dir, s.name, s.dir); }
+}
+
 export fn isRegistryName(arg: string): boolean {
   return arg.length > 0 && arg.indexOf("/") < 0;
 }
