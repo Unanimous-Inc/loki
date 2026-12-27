@@ -69,8 +69,8 @@ fn usage(): void {
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
   u.line("  --dry-run         with publish: print the tarball, sha256 and lines; send nothing");
   u.line("  --repo <owner/name>  with publish: the catalog repository (default Unanimous-Inc/packages)");
-  u.line("  --use-experimental-global-install");
-  u.line("                    install into $LOKI_PREFIX (default ~/.loki) instead of this project");
+  u.line("  --global          install globally into $LOKI_PREFIX (default ~/.loki) instead of this project");
+  u.line("                    (--use-experimental-global-install is the old spelling of --global)");
   u.line("  --force           rebuild every unit even when its fingerprint matches");
   u.line("  -v, --verbose     print a unit's output when it succeeds too");
   u.line("  -h, --help        this message");
@@ -104,7 +104,7 @@ fn usageError(msg: string): void {
   throw new Error(msg + " (see `loki --help`)");
 }
 
-fn number(tag: string, text: string): number {
+fn f64(tag: string, text: string): f64 {
   const n = Number(text);
   if (!Number.isInteger(n) || n < 1) {
     usageError(tag + " wants a whole number of at least 1, got '" + text + "'");
@@ -112,7 +112,7 @@ fn number(tag: string, text: string): number {
   return n;
 }
 
-async fn main(): number {
+async fn main(): f64 {
   const opts = defaults();
   const env = os.getenv("TANDEM");
   if (env !== undefined && env.length > 0) { opts.compiler = env; }
@@ -137,14 +137,14 @@ async fn main(): number {
     if (word === "--locked") { opts.locked = true; continue; }
     if (word === "--dry-run") { opts.dryRun = true; continue; }
     if (word === "--force") { opts.force = true; continue; }
-    if (word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
+    if (word === "--global" || word === "--use-experimental-global-install") { opts.globalInstall = true; continue; }
     if (word === "-j" || word === "--jobs") {
       if (i >= words.length) { usageError(word + " needs a number"); }
-      opts.jobs = number(word, words[i]);
+      opts.jobs = f64(word, words[i]);
       i = i + 1;
       continue;
     }
-    if (u.startsWith(word, "-j") && word.length > 2) { opts.jobs = number("-j", word.slice(2)); continue; }
+    if (u.startsWith(word, "-j") && word.length > 2) { opts.jobs = f64("-j", word.slice(2)); continue; }
     if (word === "--profile" || word === "--target" || word === "--dir" || word === "--repo") {
       if (i >= words.length) { usageError(word + " needs a value"); }
       const value = words[i];
@@ -158,7 +158,7 @@ async fn main(): number {
     if (u.startsWith(word, "--repo=")) { opts.repo = word.slice(7); continue; }
     if (u.startsWith(word, "--profile=")) { opts.profile = word.slice(10); opts.profileGiven = true; continue; }
     if (u.startsWith(word, "--target=")) { opts.target = word.slice(9); continue; }
-    if (u.startsWith(word, "--jobs=")) { opts.jobs = number("--jobs", word.slice(7)); continue; }
+    if (u.startsWith(word, "--jobs=")) { opts.jobs = f64("--jobs", word.slice(7)); continue; }
     if (word[0] === "-") { usageError("unknown option '" + word + "'"); }
     if (command.length === 0) { command = word; continue; }
     opts.words.push(word);
