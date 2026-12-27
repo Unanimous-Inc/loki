@@ -21,6 +21,7 @@ import * as init from "./init.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as offline from "./offline.tdm";
+import * as sc from "./script.tdm";
 import * as g from "./graph.tdm";
 import * as b from "./build.tdm";
 import * as u from "./util.tdm";
@@ -1618,5 +1619,6 @@ export fn script(ctx: Ctx, name: string): f64 {
     return 0;
   }
   const chosen = mf.scriptNamed(ctx.root, name);
-  return u.attached("sh", ["-c", chosen.run], ctx.root.dir);
+  const args = sc.argv(chosen.run, sc.extraArgs(ctx.opts.words, ctx.opts.rest));
+  return u.attached("sh", args, ctx.root.dir);
 }

@@ -449,6 +449,131 @@ else
 fi
 
 
+# ------------------------------------------------------------------- scripts
+
+mkdir -p "$work/scriptapp/src"
+printf 'name = "scriptapp"\nloki = "loki.toon"\n' > "$work/scriptapp/package.tdm"
+cat > "$work/scriptapp/loki.toon" <<'EOF'
+entry: src/main.tdm
+deps: []
+scripts[5]:
+  - name: greet
+    run: "echo hello $1"
+  - name: each
+    run: "printf '[%s]\\n' \"$@\""
+  - name: where
+    run: "pwd"
+  - name: fail
+    run: "exit 7"
+  - name: multi
+    run: "echo first; echo $1"
+EOF
+printf 'println("scriptapp");\n' > "$work/scriptapp/src/main.tdm"
+
+out=$(cd "$work/scriptapp" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -qF 'greet = echo hello $1' \
+   && printf '%s' "$out" | grep -qF 'each = printf' \
+   && printf '%s' "$out" | grep -qF 'where = pwd'; then
+  ok "script with no name lists every script and its command"
+else
+  bad "script listing gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "has no script named 'nope'"; then
+  ok "script refuses an unknown name"
+else
+  bad "unknown script gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script greet world 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hello world" ]; then
+  ok "script passes positional arguments as \$1"
+else
+  bad "script positional argument gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script greet -- world 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hello world" ]; then
+  ok "script passes arguments after -- as \$1"
+else
+  bad "script -- argument gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each one "two words" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qxF '[one]' \
+   && printf '%s\n' "$out" | grep -qxF '[two words]'; then
+  ok "script passes positional arguments as \$@ with quoting intact"
+else
+  bad "script positional \$@ arguments gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each -- one "two words" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s\n' "$out" | grep -qxF '[one]' \
+   && printf '%s\n' "$out" | grep -qxF '[two words]'; then
+  ok "script passes arguments after -- as \$@ with quoting intact"
+else
+  bad "script -- \$@ arguments gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each -- --flag 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "[--flag]" ]; then
+  ok "script passes an option-looking argument after --"
+else
+  bad "script -- --flag gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script where 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$work/scriptapp" ]; then
+  ok "script runs in the package directory"
+else
+  bad "script working directory gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script fail -- x 2>&1)
+status=$?
+if [ "$status" -eq 7 ] && [ -z "$out" ]; then
+  ok "script returns the command's exit status"
+else
+  bad "script exit status gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script multi -- x 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$(printf 'first\nx')" ]; then
+  ok "script keeps a multi-command run string intact when arguments are passed"
+else
+  bad "script multi-command run gave status $status" "$out"
+fi
+
+mkdir -p "$work/noscripts/src"
+printf 'name = "noscripts"\nloki = "loki.toon"\n' > "$work/noscripts/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/noscripts/loki.toon"
+printf 'println("noscripts");\n' > "$work/noscripts/src/main.tdm"
+out=$(cd "$work/noscripts" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'defines no scripts'; then
+  ok "script names a package with no scripts"
+else
+  bad "script with no scripts gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptapp" && "$loki" script each a -- b 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$(printf '[a]\n[b]')" ]; then
+  ok "script passes positional arguments before -- arguments"
+else
+  bad "script positional then -- arguments gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (

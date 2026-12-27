@@ -17,7 +17,7 @@ loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
 loki clean            # remove the build directory
 loki init [name]      # scaffold a package here or in <name> (--lib for a library)
-loki script <name>    # run a named script from loki.toon
+loki script <name> [args...]  # run a named script from loki.toon
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
 loki upgrade          # same as update: replace this loki with the latest rolling release
@@ -128,7 +128,7 @@ scripts[1]:
 | `catalog` | no | string | the catalog the lock records |
 | `targets` | no | `{ name, kind, sources?, roots? }[]` | `kind` is `binary`, `test`, `benchmark` or `library` |
 | `profiles` | no | `{ name, flags }[]` | defaults: `dev` = `-O0`, `release` = `-O3` |
-| `scripts` | no | `{ name, run }[]` | `loki script <name>` runs `run` through `sh -c` |
+| `scripts` | no | `{ name, run }[]` | `loki script <name> [args...]` runs `run` through `sh -c` with arguments as positional parameters |
 | `bin` | no | `string[]` | artefacts `loki install` copies to `<project>/.loki/apps/<name>/` (or `$LOKI_PREFIX/apps/<name>/` with `--global`) and links into its `bin/` |
 | `links` | no | `string[]` | bare extra names that point at the first `bin` |
 
@@ -146,8 +146,11 @@ writes is one `TOON.parse` accepts.
   `--keep`). The profile is part of every fingerprint and every artefact path, so
   dev and release artefacts never collide. With no `profiles` key, `dev` is
   `-O0` and `release` is `-O3`.
-- **Scripts.** `loki script <name>` runs the command in the package directory
-  through `sh -c` with this terminal attached; `loki script` lists them.
+- **Scripts.** `loki script <name> [args...]` runs the command in the package
+  directory through `sh -c` with this terminal attached. Arguments after the
+  name, and anything after `--`, become positional parameters (`$1`, `$@`) so
+  `run: "echo hello $1"` answers `loki script greet -- world`; the command
+  string itself is not rewritten. `loki script` lists them.
 
 ## Starting a package
 
