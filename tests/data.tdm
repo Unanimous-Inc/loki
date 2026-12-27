@@ -18,6 +18,7 @@ import * as init from "../src/init.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
 import * as offline from "../src/offline.tdm";
+import * as script from "../src/script.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -617,4 +618,19 @@ assert(offline.storeProblem("missing") === "missing — --offline will not fetch
 assert(offline.network("search", "fetch the catalog") === "loki search: --offline cannot fetch the catalog", offline.network("search", "fetch the catalog"));
 assert(offline.updateRefused("update") === "loki update: --offline cannot fetch a release", offline.updateRefused("update"));
 
-println("data: " + String(252) + " assertions ok");
+// --- script ---------------------------------------------------------------
+
+const noArgs = script.extraArgs(["hello"], []);
+assert(noArgs.length === 0, "no extra args");
+const posArgs = script.extraArgs(["hello", "a", "b"], []);
+assert(posArgs.length === 2 && posArgs[0] === "a" && posArgs[1] === "b", "positional args after the script name");
+const restArgs = script.extraArgs(["hello"], ["--flag", "x"]);
+assert(restArgs.length === 2 && restArgs[0] === "--flag" && restArgs[1] === "x", "args after --");
+const bothArgs = script.extraArgs(["hello", "a"], ["b"]);
+assert(bothArgs.length === 2 && bothArgs[0] === "a" && bothArgs[1] === "b", "positional then -- args");
+const plain = script.argv("echo hi", []);
+assert(plain.length === 2 && plain[0] === "-c" && plain[1] === "echo hi", "no args keeps sh -c command unchanged");
+const withArgs = script.argv("echo \"$@\"", ["a", "b"]);
+assert(withArgs.length === 5 && withArgs[0] === "-c" && withArgs[1] === "echo \"$@\"" && withArgs[2] === "loki-script" && withArgs[3] === "a" && withArgs[4] === "b", "args become positional parameters");
+
+println("data: " + String(258) + " assertions ok");
