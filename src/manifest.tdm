@@ -207,7 +207,7 @@ export fn load(dirIn: string): Manifest {
 
   const deps = strList(field(root, "deps"));
   const depDirs: string[] = [];
-  for (const dep of deps) { depDirs.push(u.abs(dep, dir)); }
+  for (const dep of deps) { depDirs.push(resolveDep(dep, dir)); }
 
   const requires: Req[] = [];
   const requireNode = field(root, "require");
