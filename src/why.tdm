@@ -46,3 +46,15 @@ export fn chains(root: Manifest, l: Lock, target: string): Step[][] {
   return out;
 }
 
+// One line per edge: `app requires a 0.1.0`, then `a 0.1.0 requires b 0.1.0`.
+export fn chainLines(steps: Step[]): string[] {
+  const out: string[] = [];
+  for (const s of steps) {
+    if (s.fromVersion.length > 0) {
+      out.push(s.from + " " + s.fromVersion + " requires " + s.to + " " + s.version);
+    } else {
+      out.push(s.from + " requires " + s.to + " " + s.version);
+    }
+  }
+  return out;
+}
