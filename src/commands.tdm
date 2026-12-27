@@ -1187,6 +1187,7 @@ export fn install(ctx: Ctx): f64 {
     u.eline("     loki.lock is up to date with " + ctx.root.name);
   }
   pruneDiff(ctx, previous, fresh);
+  resetInstalledLinks(ctx, fresh);
   const installed = ctx;
   installed.locked = fresh;
   withBins(installed, "install");
