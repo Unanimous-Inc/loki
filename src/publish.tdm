@@ -227,6 +227,12 @@ export fn run(root: Manifest, opts: PublishOpts): f64 {
     fs.rm(work, { recursive: true, force: true });
     throw new Error("loki publish: tar failed: " + tar.err.trim());
   }
+  try {
+    u.checkTar(tarPath, root.name + " " + version, dir);
+  } catch (e) {
+    fs.rm(work, { recursive: true, force: true });
+    throw e;
+  }
   const sha = u.digestFile(tarPath);
   const url = "https://raw.githubusercontent.com/" + repo + "/main/dist/" + distName;
   const indexLine = root.name + " " + version + " " + url + " " + sha;
