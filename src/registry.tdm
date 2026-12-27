@@ -13,6 +13,7 @@ import * as mf from "./manifest.tdm";
 import * as lock from "./lock.tdm";
 import * as catalog from "./catalog.tdm";
 import * as store from "./store.tdm";
+import * as offline from "./offline.tdm";
 import * as u from "./util.tdm";
 
 export fn defaultCatalog(): string {
@@ -121,6 +122,18 @@ export fn installLocked(root: Manifest, locked: Lock): void {
     const problem = store.check(p.name, p.version, p.sha256, p.tree);
     if (problem.length === 0) { continue; }
     store.fetch(p.name, p.version, p.url, p.sha256, p.tree);
+  }
+}
+
+// Offline builds and installs use only what the store already holds: every
+// locked package must verify before anything is linked or built, and a missing
+// or corrupt entry is refused rather than fetched.
+export fn requireStore(locked: Lock): void {
+  for (const p of locked.packages) {
+    const problem = store.check(p.name, p.version, p.sha256, p.tree);
+    if (problem.length > 0) {
+      throw new Error(offline.storeProblem(problem));
+    }
   }
 }
 
