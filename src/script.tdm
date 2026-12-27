@@ -1,0 +1,11 @@
+// The argv `loki script` hands to `sh -c`. Extra arguments become positional
+// parameters (`$1`, `$@`) rather than being appended to the command string, so
+// a script with several commands or quoting keeps its meaning.
+
+export fn argv(run: string, args: string[]): string[] {
+  const out: string[] = ["-c", run];
+  if (args.length === 0) { return out; }
+  out.push("loki-script");
+  for (const a of args) { out.push(a); }
+  return out;
+}
