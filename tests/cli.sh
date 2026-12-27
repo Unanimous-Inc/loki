@@ -566,6 +566,14 @@ else
   bad "script with no scripts gave status $status" "$out"
 fi
 
+out=$(cd "$work/scriptapp" && "$loki" script each a -- b 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "$(printf '[a]\n[b]')" ]; then
+  ok "script passes positional arguments before -- arguments"
+else
+  bad "script positional then -- arguments gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
