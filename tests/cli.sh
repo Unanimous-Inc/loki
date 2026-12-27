@@ -35,6 +35,18 @@ export LOKI_PREFIX
 LOKI_HOME="$work/loki-home"
 export LOKI_HOME
 
+# This CI's tandem may be a release before bare package resolution (#588/#665).
+# Probe the feature once so the bare-import cases skip with a sentence instead
+# of failing on an older compiler.
+bare_supported=0
+mkdir -p "$work/bareprobe/vendor/probe/src"
+printf 'name = "probe"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareprobe/vendor/probe/package.tdm"
+printf 'export fn ok(): string { return "ok"; }\n' > "$work/bareprobe/vendor/probe/src/lib.tdm"
+printf 'import { ok } from "probe";\nprintln(ok());\n' > "$work/bareprobe/main.tdm"
+if (cd "$work/bareprobe" && "$TANDEM" check main.tdm >/dev/null 2>&1); then
+  bare_supported=1
+fi
+
 # Every command checks the rolling release against its own build stamp. Serve a
 # build.txt that names this binary's build; the update cases change it.
 rolling_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -57,6 +69,11 @@ bad() {
   fails=$((fails + 1))
   printf 'FAIL %s\n' "$1"
   if [ -n "${2:-}" ]; then printf '     %s\n' "$2"; fi
+}
+
+skip() {
+  count=$((count + 1))
+  printf 'skip %s (%s)\n' "$1" "$2"
 }
 
 now_ms() { date +%s%3N; }
@@ -611,12 +628,16 @@ if printf '%s' "$out" | grep -q 'hello 0.2.0 .* entry src/lib.tdm'; then
 else
   bad "list of regapp did not name hello's entry" "$out"
 fi
-out=$(cd "$work/regapp" && "$loki" build 2>&1)
-status=$?
-if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
-  ok "a locked registry package builds through the graph"
+if [ "$bare_supported" -eq 1 ]; then
+  out=$(cd "$work/regapp" && "$loki" build 2>&1)
+  status=$?
+  if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+    ok "a locked registry package builds through the graph"
+  else
+    bad "build of regapp gave status $status" "$out"
+  fi
 else
-  bad "build of regapp gave status $status" "$out"
+  skip "a locked registry package builds through the graph" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
 out=$("$loki" add bad 2>&1)
@@ -1341,12 +1362,16 @@ printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' > "$work/bareapp/v
 printf 'export fn hi(): string { return "hi"; }\n' > "$work/bareapp/vendor/greeter/src/lib.tdm"
 printf 'name = "bareapp"\nentry = "main.tdm"\ndeps = ["greeter"]\n' > "$work/bareapp/package.tdm"
 printf 'import { hi } from "greeter";\nprintln(hi());\n' > "$work/bareapp/main.tdm"
-out=$(cd "$work/bareapp" && "$loki" build 2>&1)
-status=$?
-if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
-  ok "a bare deps entry resolves through the loader path"
+if [ "$bare_supported" -eq 1 ]; then
+  out=$(cd "$work/bareapp" && "$loki" build 2>&1)
+  status=$?
+  if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+    ok "a bare deps entry resolves through the loader path"
+  else
+    bad "bare deps entry gave status $status" "$out"
+  fi
 else
-  bad "bare deps entry gave status $status" "$out"
+  skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
 
