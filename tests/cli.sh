@@ -1053,6 +1053,30 @@ else
   bad "install after toolpkg version change gave status $status" "$out; $(ls -l "$work/reconcilelink/.loki/bin" 2>&1)"
 fi
 
+mkdir -p "$work/ws/reconcilepath/src"
+printf 'name = "reconcilepath"\nloki = "loki.toon"\n' > "$work/ws/reconcilepath/package.tdm"
+printf 'entry: src/main.tdm\ndeps[1]: ../tool\n' > "$work/ws/reconcilepath/loki.toon"
+printf 'println("reconcilepath");\n' > "$work/ws/reconcilepath/src/main.tdm"
+(cd "$work/ws/reconcilepath" && "$loki" install >/dev/null 2>&1)
+if [ -L "$work/ws/reconcilepath/.loki/bin/tool" ] && [ -L "$work/ws/reconcilepath/.loki/bin/tool-alt" ]; then
+  ok "install links a path dependency's bins"
+else
+  bad "path dependency install left no links" "$(ls -l "$work/ws/reconcilepath/.loki/bin" 2>&1)"
+fi
+
+cp ../tool/loki.toon "$work/tool.toon.before"
+sed -i 's/links\[1\]: tool-alt/links[1]: tool-new/' ../tool/loki.toon
+out=$(cd "$work/ws/reconcilepath" && "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$work/ws/reconcilepath/.loki/bin/tool-new" ] \
+   && [ ! -e "$work/ws/reconcilepath/.loki/bin/tool-alt" ] && [ ! -L "$work/ws/reconcilepath/.loki/bin/tool-alt" ]; then
+  ok "install replaces a path dependency's changed links"
+else
+  bad "path dependency link change gave status $status" "$out; $(ls -l "$work/ws/reconcilepath/.loki/bin" 2>&1)"
+fi
+cp "$work/tool.toon.before" ../tool/loki.toon
+rm -f "$work/tool.toon.before"
+
 # ------------------------------------------------- hardening the store fetch
 
 evil="$work/evil"
