@@ -621,7 +621,8 @@ It checks:
   tree matches the lock, corrupt entries are named, and unreferenced entries or
   leftover staging directories are warnings;
 - **reproducibility** — rolling requirements, path dependencies whose trees
-  cannot be verified, and locked packages whose own requirements roll;
+  cannot be verified, locked packages whose own requirements roll, and a
+  warning when the catalog URL is not https;
 - **installed links and modules** — every declared binary link and module shim
   resolves;
 - **manifest form** — a warning when `loki.toon` is not canonical (`loki fmt`),

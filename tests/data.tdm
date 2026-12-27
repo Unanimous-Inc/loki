@@ -504,6 +504,8 @@ assert(contains(auditStoreCodes, "warning: store-orphan: store entry " + "d".rep
 assert(contains(auditStoreCodes, "warning: store-staging: leftover store staging entry .unpack-1"), auditStoreCodes);
 
 const reproRoot = manifestFor([mf.req("g", "rolling")], "", []);
+const httpRoot = manifestFor([], "http://cat.example/index.tdm", []);
+assert(contains(audit.lines(audit.reproFindings(httpRoot, lock.empty(""))).join("\n"), "warning: catalog-insecure: the catalog is not https: http://cat.example/index.tdm"), "catalog-insecure");
 const reproLock = lock.empty("");
 reproLock.packages.push(lock.locked("g", "0.2.0", "https://x/g.tgz", "a".repeat(64), "t".repeat(64), []));
 reproLock.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
@@ -522,4 +524,4 @@ assert(store.staging(stagingRoot).length === 2, "staging lists dot-prefixed entr
 assert(store.staging(stagingRoot)[0] === ".put-y", store.staging(stagingRoot)[0]);
 fs.rm(stagingRoot, { recursive: true, force: true });
 
-println("data: " + String(205) + " assertions ok");
+println("data: " + String(206) + " assertions ok");

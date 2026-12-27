@@ -206,6 +206,9 @@ export fn storeFindings(l: Lock, entries: Entry[], staging: string[]): Finding[]
 // whose trees cannot be verified, and locked packages whose requirements roll.
 export fn reproFindings(root: Manifest, l: Lock): Finding[] {
   const out: Finding[] = [];
+  if (root.catalog.length > 0 && !u.startsWith(root.catalog, "https://")) {
+    out.push(finding("warning", "catalog-insecure", "the catalog is not https: " + root.catalog));
+  }
   for (const r of root.requires) {
     if (mf.isRolling(r.version)) {
       let resolved = "";

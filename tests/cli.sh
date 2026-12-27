@@ -2247,8 +2247,9 @@ out=$(cd "$work/auditrolling" && LOKI_STORE="$work/audit-store" "$loki" audit 2>
 status=$?
 if [ "$status" -eq 0 ] \
    && printf '%s' "$out" | grep -q '^warning: rolling: hello is rolling (locked 0.3.0); a rolling dependency can change under a build$' \
-   && printf '%s' "$out" | grep -q '^warning: path: geometry is a path dependency at ../ws/geometry; its tree is not verified$'; then
-  ok "audit warns about rolling requirements and path dependencies"
+   && printf '%s' "$out" | grep -q '^warning: path: geometry is a path dependency at ../ws/geometry; its tree is not verified$' \
+   && printf '%s' "$out" | grep -q '^warning: catalog-insecure: the catalog is not https: http://127.0.0.1:'; then
+  ok "audit warns about rolling requirements, path dependencies and an insecure catalog"
 else
   bad "audit on a rolling/path project gave status $status" "$out"
 fi
