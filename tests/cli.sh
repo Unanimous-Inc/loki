@@ -774,6 +774,15 @@ else
   bad "clean --target nope gave status $status" "$out"
 fi
 
+out=$(cd "$work/ws/app" && "$loki" clean --target tests --profile release 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean' \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target with a missing profile reports nothing and removes nothing"
+else
+  bad "clean --target tests --profile release gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
