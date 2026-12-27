@@ -9,6 +9,7 @@ import * as catalog from "../src/catalog.tdm";
 import * as search from "../src/search.tdm";
 import * as store from "../src/store.tdm";
 import * as why from "../src/why.tdm";
+import * as tree from "../src/tree.tdm";
 import * as lint from "../src/lint.tdm";
 import * as doctor from "../src/doctor.tdm";
 import * as tc from "../src/toolchain.tdm";
@@ -375,6 +376,36 @@ whyCycle.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", 
 const whyLoop = why.chains(manifestFor([mf.req("a", "0.1.0")], "", []), whyCycle, "c");
 assert(whyLoop.length === 0, "a cycle does not loop forever");
 
+// --- tree -----------------------------------------------------------------
+
+const treeManifest = mf.withDepsList(
+  manifestFor([mf.req("a", "0.1.0")], "https://cat.example/index.tdm", []),
+  ["../geometry"], ["examples/workspace/geometry"]);
+const treeLock = lock.empty("https://cat.example/index.tdm");
+treeLock.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+treeLock.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", []));
+treeLock.packages.push(lock.locked("orphan", "0.1.0", "https://x/o.tgz", "cc", "tc", []));
+treeLock.paths.push(lock.pathDep("geometry", "../geometry", "/tmp/geometry"));
+const treeLines = tree.lines(treeManifest, treeLock);
+assert(treeLines.length === 6, "tree prints root, direct, transitive, path and orphan");
+assert(treeLines[1] === "  a 0.1.0  direct", treeLines[1]);
+assert(treeLines[2] === "    b 0.1.0  transitive", treeLines[2]);
+assert(treeLines[3] === "  geometry  path ../geometry", treeLines[3]);
+assert(treeLines[4] === "orphan" && treeLines[5] === "  orphan 0.1.0  orphan", treeLines[4] + " | " + treeLines[5]);
+
+const sharedLock = lock.empty("");
+sharedLock.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("base", "0.1.0")]));
+sharedLock.packages.push(lock.locked("c", "0.1.0", "https://x/c.tgz", "cc", "tc", [mf.req("base", "0.1.0")]));
+sharedLock.packages.push(lock.locked("base", "0.1.0", "https://x/base.tgz", "bb", "tb", []));
+const sharedLines = tree.lines(manifestFor([mf.req("a", "0.1.0"), mf.req("c", "0.1.0")], "", []), sharedLock);
+assert(sharedLines[4] === "    base 0.1.0  transitive (seen)", sharedLines[4]);
+
+const cycleLock = lock.empty("");
+cycleLock.packages.push(lock.locked("a", "0.1.0", "https://x/a.tgz", "aa", "ta", [mf.req("b", "0.1.0")]));
+cycleLock.packages.push(lock.locked("b", "0.1.0", "https://x/b.tgz", "bb", "tb", [mf.req("a", "0.1.0")]));
+const cycleLines = tree.lines(manifestFor([mf.req("a", "0.1.0")], "", []), cycleLock);
+assert(cycleLines[3] === "      a 0.1.0  transitive (cycle)", cycleLines[3]);
+
 // --- lint -----------------------------------------------------------------
 
 const lintFindings = [lint.finding("error", 3, "unknown key 'x'"), lint.finding("warning", 7, "no source")];
@@ -386,4 +417,4 @@ assert(lint.summary(lintFindings, "package.tdm") === "lint: 1 error(s), 1 warnin
 assert(lint.summary([], "package.tdm") === "lint: package.tdm is clean");
 assert(lint.lines([lint.finding("error", 0, "no package.tdm in /x")], "package.tdm")[0] === "package.tdm: error: no package.tdm in /x");
 
-println("data: " + String(131) + " assertions ok");
+println("data: " + String(138) + " assertions ok");
