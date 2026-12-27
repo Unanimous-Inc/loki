@@ -24,6 +24,7 @@ loki why <name>       # explain why a package is in loki.lock and who requires i
 loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
+loki lint             # check package.tdm for errors and publish hazards
 loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
@@ -34,7 +35,9 @@ and explains which package requires a name and which lock entry pulls it in.
 `loki search` and `loki info` read the catalog and its claims ledger; `loki
 store` shows the shared package cache and `loki store clean` empties it; `loki
 doctor` checks the compiler, store, package, path dependencies, lock, vendor
-trees, links, modules and catalog and exits non-zero when any check fails.
+trees, links, modules and catalog and exits non-zero when any check fails;
+`loki lint` checks `package.tdm` for errors and publish hazards without
+resolving or building.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
@@ -112,6 +115,28 @@ must be a bare name (no `/`) and needs a `bin` to point at.
   through `sh -c` with this terminal attached; `loki script` lists them.
 - Unknown keys are refused with a line number rather than ignored, because a
   misspelled `targets` that silently did nothing would be worse.
+
+## Linting the manifest
+
+`loki lint` checks `package.tdm` without resolving, building or writing
+anything. It reports every finding it can in one run, with the line it came
+from, and exits 1 when there is an error; warnings alone exit 0:
+
+```
+$ loki lint
+package.tdm:12: error: unknown key 'foo' (name, entry, deps, require, compiler, catalog, source, targets, scripts, profiles, bin, links)
+package.tdm:1: warning: no source; loki publish will refuse (add source = "owner/repo")
+lint: 1 error(s), 1 warning(s) in package.tdm
+```
+
+It checks the keys and their types, the required `name` and `entry` (and that
+the entry file exists), the `source` shape (and warns when it is missing, since
+`loki publish` requires it), the `compiler` version and `catalog` URL shapes,
+duplicate and malformed `require` entries, `deps` entries (duplicates, missing
+path dependencies, bare names that are not installed), every target's kind,
+sources and roots (and that the files and directories exist), duplicate script
+and profile names, and `bin`/`links` shapes. A clean manifest prints
+`lint: package.tdm is clean`.
 
 ## Units and fingerprints
 

@@ -44,6 +44,7 @@ fn usage(): void {
   u.line("");
   u.line("Diagnostics");
   u.line("  doctor           check the compiler, store, links, catalog and lock consistency");
+  u.line("  lint             check package.tdm for errors and publish hazards");
   u.line("");
   u.line("Tandem versions");
   u.line("  tandem install <version|latest>  download and install a Tandem release into ~/.loki/tandem");
@@ -174,6 +175,7 @@ async fn main(): number {
   if (command === "search") { return cmd.searchCmd(opts.dir, opts.words); }
   if (command === "info") { return cmd.infoCmd(opts.dir, opts.words); }
   if (command === "doctor") { return await cmd.doctor(opts); }
+  if (command === "lint") { return cmd.lintCmd(opts); }
   if (command === "why") { return cmd.whyCmd(opts); }
   if (command === "tandem") { return toolchain.command(opts.dir, opts.words); }
 
