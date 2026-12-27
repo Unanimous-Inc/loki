@@ -362,6 +362,9 @@ fn install(versionArg: string): number {
   if (want.length === 0) {
     throw new Error("SHA256SUMS for tandem " + version + " has no line for " + asset + "; refusing to install unverified bytes");
   }
+  if (!u.isSha256(want)) {
+    throw new Error("SHA256SUMS for tandem " + version + " has a malformed sha256 for " + asset + ": '" + want + "'");
+  }
   const body = getText(base + "/" + asset, asset);
   const got = u.sha(body);
   if (got !== want) {
