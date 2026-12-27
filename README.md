@@ -312,6 +312,9 @@ machine:
                              digest of the tarball that produced it
 ```
 
+`$LOKI_STORE` overrides that location; otherwise it is `$LOKI_HOME/store`, with
+`$LOKI_HOME` defaulting to `~/.loki`.
+
 Two projects that use the same package version resolve the same directory; the
 package is stored once. A project's tree carries only its manifest and its
 lockfile (and loki's own generated `.loki/` and `build/`) — there is no
@@ -356,6 +359,19 @@ what a bare import resolves to, and `verify` fails when an installed entry or
 link is missing or points somewhere else. `loki remove` takes the shim and
 every link back out, leaving no dangling name on `PATH`; the store entry stays
 because another project may be using it.
+
+```
+$ loki store
+store /home/you/.loki/store
+9f2c… a71b… ok
+
+$ loki store clean
+     Removed 1 store entry(ies) from /home/you/.loki/store
+```
+
+`loki store` lists each entry's sha256, tree digest and whether it still
+verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
+temporary download or staging directory.
 
 ## The catalog and the registry
 
