@@ -19,13 +19,16 @@ loki clean            # remove the build directory
 loki script <name>    # run a named script from package.tdm
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
 loki update           # replace this loki with the latest rolling release
+loki search [term]    # search the catalog for package names
+loki info <name>      # show a package's versions, claim and latest release
 loki store            # list the content-addressed package store (or `loki store clean`)
 loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
-`remove <name>`, `refresh`, `list`, `verify`. `loki store` shows the shared
-package cache and `loki store clean` empties it.
+`remove <name>`, `refresh`, `list`, `verify`. `loki search` and `loki info`
+read the catalog and its claims ledger; `loki store` shows the shared package
+cache and `loki store clean` empties it.
 
 Options everywhere: `--profile <name>` (default `dev`), `--target <name>`,
 `-j N` / `--jobs N` (default: one per core), `--locked` (refuse to resolve;
@@ -345,6 +348,36 @@ $ loki store clean
 `loki store` lists each entry's sha256, tree digest and whether it still
 verifies; `loki store clean` removes every entry and any temporary staging
 directories.
+
+## Searching the catalog
+
+`loki search [term]` lists the catalog's package names matching `term`
+(case-insensitive substring; no term lists every package), with the latest
+published version and the repository that claims the name:
+
+```
+$ loki search an
+ansi 0.3.0 octocat/ansi
+```
+
+`loki info <name>` shows the claim, the latest version and every published
+version with its url and sha256; the latest is marked `*`:
+
+```
+$ loki info ansi
+name    ansi
+claim   octocat/ansi
+latest  0.3.0
+versions:
+   0.1.0  https://…/ansi-0.1.0.tar.gz  …
+  * 0.3.0  https://…/ansi-0.3.0.tar.gz  …
+```
+
+Both commands use the `catalog` named by the project's `package.tdm`, or the
+default catalog outside a package. The claims ledger is read from `claims.tdm`
+beside the catalog; a catalog without one shows `-` in search and
+`(unclaimed)` in info. `loki info` refuses a name the catalog does not publish
+and names the catalog it asked.
 
 ## Rolling release: there is no old loki
 
