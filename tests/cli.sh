@@ -605,6 +605,14 @@ else
   bad "install of regapp gave status $status" "$out"
 fi
 
+out=$(cd "$work/regapp" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Finished dev"; then
+  ok "a locked registry package builds through the graph"
+else
+  bad "build of regapp gave status $status" "$out"
+fi
+
 out=$("$loki" add bad 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && [ ! -d vendor/bad ]; then
