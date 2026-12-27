@@ -1,0 +1,104 @@
+// `loki tree`: the resolved dependency tree from the lock, one line per entry,
+// marked direct, transitive, path or orphan. It reads the lock as it is and
+// never resolves or writes anything.
+
+import { Lock } from "./lock.tdm";
+import { Manifest } from "./manifest.tdm";
+import * as lock from "./lock.tdm";
+import * as mf from "./manifest.tdm";
+
+fn pad(depth: number): string {
+  let out = "";
+  let i = 0;
+  while (i < depth) {
+    out = out + "  ";
+    i = i + 1;
+  }
+  return out;
+}
+
+fn contains(items: string[], name: string): boolean {
+  for (const item of items) {
+    if (item === name) { return true; }
+  }
+  return false;
+}
+
+fn walk(name: string, fallbackVersion: string, kind: string, depth: number,
+         l: Lock, seen: string[], path: string[], out: string[]): void {
+  if (!lock.has(l, name)) {
+    out.push(pad(depth) + name + " " + fallbackVersion + "  " + kind + " (not locked)");
+    return;
+  }
+  const p = lock.find(l, name);
+  if (contains(path, name)) {
+    out.push(pad(depth) + p.name + " " + p.version + "  " + kind + " (cycle)");
+    return;
+  }
+  if (contains(seen, name)) {
+    out.push(pad(depth) + p.name + " " + p.version + "  " + kind + " (seen)");
+    return;
+  }
+  out.push(pad(depth) + p.name + " " + p.version + "  " + kind);
+  seen.push(name);
+  path.push(name);
+  for (const r of p.requires) {
+    walk(r.name, r.version, "transitive", depth + 1, l, seen, path, out);
+  }
+  path.pop();
+}
+
+// The root line, then each direct requirement and its locked subtree, then
+// each path dependency, then any locked entry nothing reaches.
+export fn lines(root: Manifest, l: Lock): string[] {
+  const out: string[] = [];
+  out.push(root.name);
+  const seen: string[] = [];
+  const path: string[] = [];
+  for (const r of root.requires) {
+    walk(r.name, r.version, "direct", 1, l, seen, path, out);
+  }
+
+  const pathNames: string[] = [];
+  for (let i = 0; i < root.depDirs.length; i++) {
+    let name = "";
+    try {
+      name = mf.load(root.depDirs[i]).name;
+    } catch (e) {
+      name = "";
+    }
+    if (name.length === 0) { continue; }
+    pathNames.push(name);
+    let shown = root.depDirs[i];
+    if (i < root.deps.length) { shown = root.deps[i]; }
+    let marked = false;
+    for (const p of l.paths) {
+      if (p.name === name) {
+        marked = true;
+        out.push(pad(1) + name + "  path " + p.path);
+      }
+    }
+    if (!marked) {
+      out.push(pad(1) + name + "  path " + shown + " (not locked)");
+    }
+  }
+
+  const orphans: string[] = [];
+  for (const p of l.packages) {
+    if (!contains(seen, p.name)) {
+      orphans.push(p.name + " " + p.version);
+    }
+  }
+  const orphanPaths: string[] = [];
+  for (const p of l.paths) {
+    if (!contains(pathNames, p.name)) {
+      orphanPaths.push(p.name + "  path " + p.path);
+    }
+  }
+  if (orphans.length > 0 || orphanPaths.length > 0) {
+    out.push("orphan");
+    for (const o of orphans) { out.push(pad(1) + o + "  orphan"); }
+    for (const o of orphanPaths) { out.push(pad(1) + o + "  orphan"); }
+  }
+  return out;
+}

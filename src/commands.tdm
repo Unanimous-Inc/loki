@@ -12,6 +12,7 @@ import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
 import * as search from "./search.tdm";
 import * as why from "./why.tdm";
+import * as tree from "./tree.tdm";
 import * as lint from "./lint.tdm";
 import * as doc from "./doctor.tdm";
 import * as toolchain from "./toolchain.tdm";
@@ -392,6 +393,17 @@ export fn whyCmd(opts: Options): number {
   }
 
   throw new Error("loki why: " + name + " is not in loki.lock");
+}
+
+// `tree` prints the lock as it is: it never resolves or writes anything.
+export fn treeCmd(opts: Options): number {
+  const root = mf.load(opts.dir);
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki tree: loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+  for (const line of tree.lines(root, current)) { u.line(line); }
+  return 0;
 }
 
 export fn lintCmd(opts: Options): number {

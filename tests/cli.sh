@@ -1604,6 +1604,151 @@ else
   bad "lint with no entry gave status $status" "$out"
 fi
 
+# --------------------------------------------------------------------- tree
+
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^app$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../geometry$' \
+   && printf '%s' "$out" | grep -q '^  units  path ../units$' \
+   && ! printf '%s' "$out" | grep -q '^orphan$'; then
+  ok "tree prints the root and its path dependencies"
+else
+  bad "tree in app gave status $status" "$out"
+fi
+
+"$loki" add liba >/dev/null 2>&1
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  liba 0.1.0  direct$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../geometry$'; then
+  ok "tree marks direct and transitive registry entries"
+else
+  bad "tree with liba gave status $status" "$out"
+fi
+"$loki" remove liba >/dev/null 2>&1
+
+mv loki.lock loki.lock.hidden
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+mv loki.lock.hidden loki.lock
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; then
+  ok "tree names a missing loki.lock"
+else
+  bad "tree with no lock gave status $status" "$out"
+fi
+
+cp package.tdm package.tdm.before
+if grep -q '^require = ' package.tdm; then
+  sed -i 's|^require = .*|require = [{ name = "hello", version = "0.2.0" }]|' package.tdm
+else
+  printf 'require = [{ name = "hello", version = "0.2.0" }]\n' >> package.tdm
+fi
+out=$(cd "$work/ws/app" && "$loki" tree 2>&1)
+status=$?
+cp package.tdm.before package.tdm
+rm -f package.tdm.before
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  hello 0.2.0  direct (not locked)$'; then
+  ok "tree marks a direct requirement that is not locked"
+else
+  bad "tree with an unlocked requirement gave status $status" "$out"
+fi
+
+mkdir -p "$work/treeapp/src"
+printf 'name = "treeapp"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\nrequire = [{ name = "a", version = "0.1.0" }, { name = "b", version = "0.1.0" }]\n' > "$work/treeapp/package.tdm"
+printf 'println("treeapp");\n' > "$work/treeapp/src/main.tdm"
+cat > "$work/treeapp/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "base", version = "0.1.0" }]
+}
+package "base" {
+  version = "0.1.0"
+  url     = "https://x/base-0.1.0.tar.gz"
+  sha256  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  tree    = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  require = []
+}
+package "orphan" {
+  version = "0.1.0"
+  url     = "https://x/orphan-0.1.0.tar.gz"
+  sha256  = "1111111111111111111111111111111111111111111111111111111111111111"
+  tree    = "2222222222222222222222222222222222222222222222222222222222222222"
+  require = []
+}
+path "geometry" { path = "../ws/geometry" }
+EOF
+out=$(cd "$work/treeapp" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  a 0.1.0  direct$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive$' \
+   && printf '%s' "$out" | grep -q '^    base 0.1.0  transitive (seen)$' \
+   && printf '%s' "$out" | grep -q '^  geometry  path ../ws/geometry$' \
+   && printf '%s' "$out" | grep -q '^orphan$' \
+   && printf '%s' "$out" | grep -q '^  orphan 0.1.0  orphan$'; then
+  ok "tree marks shared entries and orphans"
+else
+  bad "tree in treeapp gave status $status" "$out"
+fi
+
+mkdir -p "$work/treecycle/src"
+printf 'name = "treecycle"\nentry = "src/main.tdm"\ndeps = []\nrequire = [{ name = "a", version = "0.1.0" }]\n' > "$work/treecycle/package.tdm"
+printf 'println("treecycle");\n' > "$work/treecycle/src/main.tdm"
+cat > "$work/treecycle/loki.lock" <<EOF
+lockfile = 1
+catalog = ""
+
+package "a" {
+  version = "0.1.0"
+  url     = "https://x/a-0.1.0.tar.gz"
+  sha256  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  tree    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  require = [{ name = "b", version = "0.1.0" }]
+}
+package "b" {
+  version = "0.1.0"
+  url     = "https://x/b-0.1.0.tar.gz"
+  sha256  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  tree    = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  require = [{ name = "a", version = "0.1.0" }]
+}
+path "ghost" { path = "../ghost" }
+EOF
+out=$(cd "$work/treecycle" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^      a 0.1.0  transitive (cycle)$' \
+   && printf '%s' "$out" | grep -q '^  ghost  path ../ghost  orphan$'; then
+  ok "tree marks cycles and orphan path entries"
+else
+  bad "tree in treecycle gave status $status" "$out"
+fi
+
+mkdir -p "$work/treepath/src"
+printf 'name = "treepath"\nentry = "src/main.tdm"\ndeps = ["../ws/geometry"]\n' > "$work/treepath/package.tdm"
+printf 'println("treepath");\n' > "$work/treepath/src/main.tdm"
+printf 'lockfile = 1\ncatalog = ""\n' > "$work/treepath/loki.lock"
+out=$(cd "$work/treepath" && "$loki" tree 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^  geometry  path ../ws/geometry (not locked)$'; then
+  ok "tree marks a path dependency that is not locked"
+else
+  bad "tree in treepath gave status $status" "$out"
+fi
+
 # ------------------------------------------------------ rolling release: update
 
 case "$(uname -s)/$(uname -m)" in

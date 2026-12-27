@@ -21,6 +21,7 @@ loki publish <version>  # build the tarball, hash it, open the catalog pull requ
 loki update           # replace this loki with the latest rolling release
 loki upgrade          # same as update: replace this loki with the latest rolling release
 loki why <name>       # explain why a package is in loki.lock and who requires it
+loki tree             # print the resolved dependency tree from loki.lock
 loki search [term]    # search the catalog for package names
 loki info <name>      # show a package's versions, claim and latest release
 loki doctor           # check the compiler, store, links, catalog and lock consistency
@@ -31,7 +32,9 @@ loki tandem install | list | use | default | current | uninstall
 
 Dependency commands read and write the lockfile: `install`, `add <path>`,
 `remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
-and explains which package requires a name and which lock entry pulls it in.
+and explains which package requires a name and which lock entry pulls it in;
+`loki tree` prints the whole resolved tree from the lock, marking direct,
+transitive, path and orphan entries.
 `loki search` and `loki info` read the catalog and its claims ledger; `loki
 store` shows the shared package cache and `loki store clean` empties it; `loki
 doctor` checks the compiler, store, package, path dependencies, lock, vendor
@@ -254,6 +257,37 @@ entry. `loki why` exits 1 and names the fix when `loki.lock` is missing, when
 the name is required in `package.tdm` but not locked, when a path dependency is
 in `deps` but not in the lock, and when the name is not in the lock at all.
 `loki why <root>` names the project itself.
+
+## The dependency tree
+
+`loki tree` reads `package.tdm` and `loki.lock` as they are — it never resolves
+or writes anything — and prints the resolved tree from the root, two spaces per
+level:
+
+```
+$ loki tree
+app
+  liba 0.1.0  direct
+    base 0.1.0  transitive
+  geometry  path ../geometry
+```
+
+Each line carries its marker: `direct` for a requirement in `package.tdm`,
+`transitive` for a package pulled in by another locked package, and `path` for
+a path dependency from `deps` (with the path as written). A package reached
+again from a second parent prints once with `(seen)` instead of repeating its
+subtree, and a cycle prints `(cycle)` and stops. A requirement that is not in
+the lock prints `(not locked)`.
+
+Locked packages that nothing reaches are listed under an `orphan` heading, and
+a path entry in the lock that is no longer in `deps` is listed there too:
+
+```
+orphan
+  orphan 0.1.0  orphan
+```
+
+`loki tree` exits 1 and names the fix when `loki.lock` is missing.
 
 ## Installing: `bin`, `links` and bare imports
 
