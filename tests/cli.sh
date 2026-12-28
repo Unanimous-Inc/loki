@@ -390,6 +390,17 @@ else
   bad "install left the shim pointing elsewhere" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
 fi
 
+rm -rf .loki
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'geometry path ../geometry  entry src/lib.tdm' \
+   && [ ! -d .loki ]; then
+  ok "list reads the lock without writing the link farm"
+else
+  bad "list with no link farm gave status $status" "$out; $(ls .loki 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
