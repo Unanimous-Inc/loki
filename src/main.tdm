@@ -231,10 +231,7 @@ async fn main(): f64 {
   opts.compilerVersion = picked.version;
   toolchain.requireSupported(picked.version);
 
-  if (command === "clean") {
-    const root = mf.load(opts.dir);
-    return cmd.clean({ root: root, locked: lock.empty(root.catalog), opts: opts });
-  }
+  if (command === "clean") { return cmd.clean(opts); }
 
   if (command === "publish") {
     if (opts.words.length === 0) { usageError("loki publish needs a version, for example `loki publish 0.2.0`"); }
