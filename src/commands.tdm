@@ -10,6 +10,7 @@ import * as lock from "./lock.tdm";
 import * as registry from "./registry.tdm";
 import * as catalog from "./catalog.tdm";
 import * as st from "./store.tdm";
+import * as gc from "./gc.tdm";
 import * as search from "./search.tdm";
 import * as why from "./why.tdm";
 import * as tree from "./tree.tdm";
@@ -42,7 +43,8 @@ export interface Options {
   compiler: string;
   compilerVersion: string;
   globalInstall: boolean;
-  dryRun: boolean;  // `publish` with --dry-run: print, send nothing
+  dryRun: boolean;  // `publish` with --dry-run: print, send nothing; `gc`: name, remove nothing
+  keep: string;     // `gc --keep <window>`: keep unreferenced entries newer than the window
   repo: string;     // `publish --repo owner/name`: the catalog repository
   check: boolean;   // `fmt --check`: exit 1 when the file is not canonical
   stdout: boolean;  // `fmt --stdout`: print the canonical bytes, write nothing
@@ -1411,6 +1413,48 @@ export fn store(words: string[]): f64 {
     const state = e.valid ? "ok" : "corrupt";
     u.line(e.sha256 + " " + (e.tree.length > 0 ? e.tree : "-") + " " + state);
   }
+  return 0;
+}
+
+export fn gcCmd(opts: Options): f64 {
+  const keepMs = opts.keep.length > 0 ? gc.windowMs(opts.keep) : 0;
+  const rootDir = u.abs(opts.dir, process.cwd());
+  const projects = gc.projectsUnder(rootDir);
+  if (projects.length === 0) {
+    throw new Error("loki gc: no loki.lock found under " + rootDir
+      + "; run it from a directory that contains your projects (nothing was removed)");
+  }
+  const refs = gc.referenced(projects);
+  const root = st.root();
+  const items = st.entries(root);
+  const cands = gc.candidates(root, items, refs, keepMs, Date.now());
+  let kept = 0;
+  let removable = 0;
+  for (const c of cands) {
+    if (c.kept) {
+      kept = kept + 1;
+      u.line("unreferenced " + c.entry.sha256 + " (kept: inside --keep " + opts.keep + ")");
+    } else {
+      removable = removable + 1;
+      u.line("unreferenced " + c.entry.sha256);
+    }
+  }
+  if (removable === 0 && kept === 0) {
+    u.eline("     No unreferenced store entries in " + root);
+    return 0;
+  }
+  if (kept > 0) {
+    u.eline("     Kept " + String(kept) + " unreferenced entry(ies) inside --keep " + opts.keep);
+  }
+  if (opts.dryRun) {
+    u.eline("     Would remove " + String(removable) + " store entry(ies) from " + root
+      + " (dry-run; nothing removed)");
+    return 0;
+  }
+  for (const c of cands) {
+    if (!c.kept) { st.remove(root, c.entry.sha256); }
+  }
+  u.eline("     Removed " + String(removable) + " store entry(ies) from " + root);
   return 0;
 }
 
