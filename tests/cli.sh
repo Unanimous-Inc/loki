@@ -829,6 +829,16 @@ else
   bad "clean --global with nothing gave status $status" "$out"
 fi
 
+(cd "$work/ws/cleanapp" && LOKI_PREFIX="$gprefix" "$loki" install --global >/dev/null 2>&1)
+out=$(cd "$work/ws/cleanapp" && LOKI_PREFIX="$gprefix" "$loki" verify --global 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -L "$gprefix/bin/tool" ] && [ -d "$gprefix/apps/tool" ] \
+   && [ -d "$gprefix/lib/tool" ]; then
+  ok "install --global after clean --global restores the prefix and verify passes"
+else
+  bad "install --global after clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
