@@ -8,6 +8,10 @@
   `package.tdm`'s `version` before sending anything; the command is exercised
   end to end by installing its published tarball into a clean store and by
   refusing a tampered catalog digest.
+- `loki clean --global` removes the global link farm under `$LOKI_PREFIX` — the
+  bin links that point into `apps/`, `apps/` itself and the module shims under
+  `lib/` — and leaves the project's `build/`, `.loki/` and any other files in
+  the prefix alone.
 - `loki clean --target <name>` removes only `build/<profile>/<package>/<name>`
   for that target, leaves the rest of `build/` and `.loki/` alone, and refuses
   an unknown target by name.

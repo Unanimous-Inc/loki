@@ -654,5 +654,17 @@ assert(cleanTarget.build && cleanTarget.profile === "dev" && cleanTarget.pkg ===
 assert(clean.message(cleanTarget) === "Removed build/dev/app/tests", clean.message(cleanTarget));
 const cleanTargetMissing = clean.targetPlan("release", "app", "tests", false);
 assert(clean.nothing(cleanTargetMissing) && clean.message(cleanTargetMissing) === "loki: nothing to clean", clean.message(cleanTargetMissing));
+const globalAll = clean.globalPlan("/home/u/.loki", true, true, true);
+assert(!clean.globalNothing(globalAll) && clean.globalMessage(globalAll) === "Removed global bin links, app binaries and module shims under /home/u/.loki", clean.globalMessage(globalAll));
+const globalLinksOnly = clean.globalPlan("/home/u/.loki", true, false, false);
+assert(clean.globalMessage(globalLinksOnly) === "Removed global bin links under /home/u/.loki", clean.globalMessage(globalLinksOnly));
+const globalAppsOnly = clean.globalPlan("/home/u/.loki", false, true, false);
+assert(clean.globalMessage(globalAppsOnly) === "Removed global app binaries under /home/u/.loki", clean.globalMessage(globalAppsOnly));
+const globalShimsOnly = clean.globalPlan("/home/u/.loki", false, false, true);
+assert(clean.globalMessage(globalShimsOnly) === "Removed global module shims under /home/u/.loki", clean.globalMessage(globalShimsOnly));
+const globalAppsShims = clean.globalPlan("/home/u/.loki", false, true, true);
+assert(clean.globalMessage(globalAppsShims) === "Removed global app binaries and module shims under /home/u/.loki", clean.globalMessage(globalAppsShims));
+const globalNone = clean.globalPlan("/home/u/.loki", false, false, false);
+assert(clean.globalNothing(globalNone) && clean.globalMessage(globalNone) === "loki: nothing to clean", clean.globalMessage(globalNone));
 
-println("data: " + String(268) + " assertions ok");
+println("data: " + String(274) + " assertions ok");

@@ -2,7 +2,8 @@
 // the project link farm (`.loki/`: bin links, app binaries and module shims);
 // `--profile` drops only that profile's build directory, and `--target` drops
 // only that target's directory inside the profile; both leave the link farm
-// alone.
+// alone. `--global` drops the global link farm under $LOKI_PREFIX instead and
+// leaves the project alone.
 
 export interface Plan {
   build: boolean;
@@ -21,6 +22,37 @@ export fn plan(profile: string, profileGiven: boolean, buildExists: boolean, far
 
 export fn targetPlan(profile: string, pkg: string, target: string, exists: boolean): Plan {
   return { build: exists, profile: profile, pkg: pkg, target: target, farm: false };
+}
+
+export interface GlobalPlan {
+  dir: string;
+  links: boolean;
+  apps: boolean;
+  shims: boolean;
+}
+
+export fn globalPlan(dir: string, links: boolean, apps: boolean, shims: boolean): GlobalPlan {
+  return { dir: dir, links: links, apps: apps, shims: shims };
+}
+
+export fn globalNothing(g: GlobalPlan): boolean {
+  return !g.links && !g.apps && !g.shims;
+}
+
+export fn globalMessage(g: GlobalPlan): string {
+  if (globalNothing(g)) { return "loki: nothing to clean"; }
+  const what: string[] = [];
+  if (g.links) { what.push("bin links"); }
+  if (g.apps) { what.push("app binaries"); }
+  if (g.shims) { what.push("module shims"); }
+  let said = "";
+  for (let i = 0; i < what.length; i++) {
+    if (i > 0) {
+      if (i + 1 === what.length) { said = said + " and "; } else { said = said + ", "; }
+    }
+    said = said + what[i];
+  }
+  return "Removed global " + said + " under " + g.dir;
 }
 
 export fn nothing(p: Plan): boolean {
