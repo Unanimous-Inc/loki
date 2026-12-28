@@ -21,7 +21,7 @@ export interface Candidate {
   kept: boolean;
 }
 
-function badWindow(text: string): Error {
+fn badWindow(text: string): Error {
   return new Error("--keep wants a duration like 30m, 24h or 7d, got '" + text + "'");
 }
 
