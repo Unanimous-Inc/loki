@@ -418,6 +418,14 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no profile named 'nope'"
 else
   bad "list with an unknown profile gave status $status" "$out"
 fi
+out=$("$loki" list --target nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no target named 'nope'"; then
+  ok "list refuses a target loki.toon does not name"
+else
+  bad "list with an unknown target gave status $status" "$out"
+fi
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
