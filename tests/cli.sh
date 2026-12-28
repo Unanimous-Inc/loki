@@ -850,6 +850,17 @@ else
   bad "clean outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
 fi
 
+mkdir -p "$bareout/build/dev" "$bareout/build/release" "$bareout/.loki/lib/x"
+out=$(cd "$bareout" && "$loki" clean --profile dev 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev' \
+   && [ ! -d "$bareout/build/dev" ] && [ -d "$bareout/build/release" ] \
+   && [ -d "$bareout/.loki" ]; then
+  ok "clean --profile outside a package removes only that profile"
+else
+  bad "clean --profile outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
+fi
+
 # ------------------------------------------------ commands that never compile
 
 mkdir -p "$work/nocc/src"
