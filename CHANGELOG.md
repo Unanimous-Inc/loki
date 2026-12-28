@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `loki clean`, `loki install`, `loki publish`, `loki refresh`, `loki add`,
+  `loki remove`, `loki list`, `loki verify` and `loki script` no longer resolve
+  the compiler first, so a missing or unsupported Tandem does not block a
+  command that never runs it; `loki clean --global` also works outside a
+  package.
 - `loki publish` checks the tarball it built with the install tar-listing
   rule (no links, special entries or escaping paths, with top-level
   `package.tdm` and `loki.toon`) and refuses a version that disagrees with
