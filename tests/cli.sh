@@ -839,6 +839,71 @@ else
   bad "install --global after clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
 fi
 
+# ------------------------------------------------ commands that never compile
+
+mkdir -p "$work/nocc/src"
+printf 'name = "nocc"\nloki = "loki.toon"\n' > "$work/nocc/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nscripts[1]{name,run}:\n  hi,echo hi from nocc\n' > "$work/nocc/loki.toon"
+printf 'println("nocc");\n' > "$work/nocc/src/main.tdm"
+
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/nocc/loki.lock" ]; then
+  ok "install does not need a compiler"
+else
+  bad "install with no compiler gave status $status" "$out"
+fi
+
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "list does not need a compiler"
+else
+  bad "list with no compiler gave status $status" "$out"
+fi
+
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify does not need a compiler"
+else
+  bad "verify with no compiler gave status $status" "$out"
+fi
+
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'hi from nocc'; then
+  ok "script does not need a compiler"
+else
+  bad "script with no compiler gave status $status" "$out"
+fi
+
+mkdir -p "$work/nocc/build/dev"
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build' \
+   && [ ! -d "$work/nocc/build" ]; then
+  ok "clean does not need a compiler"
+else
+  bad "clean with no compiler gave status $status" "$out"
+fi
+
+nocc_prefix="$work/nocc-prefix"
+mkdir -p "$nocc_prefix/bin" "$nocc_prefix/apps/nocc" "$nocc_prefix/lib/nocc"
+printf 'bin\n' > "$nocc_prefix/apps/nocc/main.bin"
+ln -s ../apps/nocc/main.bin "$nocc_prefix/bin/nocc"
+printf 'name = "nocc"\nentry = "/elsewhere/src/lib.tdm"\n' > "$nocc_prefix/lib/nocc/package.tdm"
+out=$(cd "$work" && TANDEM=/nonexistent/tandem LOKI_PREFIX="$nocc_prefix" "$loki" clean --global 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "Removed global bin links, app binaries and module shims under $nocc_prefix" \
+   && [ ! -L "$nocc_prefix/bin/nocc" ] && [ ! -d "$nocc_prefix/apps" ] \
+   && [ ! -d "$nocc_prefix/lib/nocc" ]; then
+  ok "clean --global works outside a package and needs no compiler"
+else
+  bad "clean --global outside a package gave status $status" "$out; $(ls -la "$nocc_prefix" 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {

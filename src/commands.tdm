@@ -62,8 +62,8 @@ export interface Ctx {
 
 export fn ctxFor(opts: Options): Ctx {
   const root = mf.load(opts.dir);
-  const live = opts.compilerVersion.length > 0 ? opts.compilerVersion : process.versions.tandem;
-  if (root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
+  const live = opts.compilerVersion;
+  if (live.length > 0 && root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
@@ -105,8 +105,8 @@ export fn ctxFor(opts: Options): Ctx {
 // they are, without resolving first, because resolving is what the command does.
 export fn ctxLoose(opts: Options): Ctx {
   const root = mf.load(opts.dir);
-  const live = opts.compilerVersion.length > 0 ? opts.compilerVersion : process.versions.tandem;
-  if (root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
+  const live = opts.compilerVersion;
+  if (live.length > 0 && root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
@@ -391,8 +391,8 @@ fn globalShims(prefix: string): string[] {
   return out;
 }
 
-export fn clean(ctx: Ctx): f64 {
-  if (ctx.opts.globalInstall) {
+export fn clean(opts: Options): f64 {
+  if (opts.globalInstall) {
     const prefix = globalPrefixDir();
     const links = globalLinks(prefix);
     const apps = fs.exists(u.join(prefix, "apps"));
@@ -408,12 +408,13 @@ export fn clean(ctx: Ctx): f64 {
     u.eline("     " + cl.globalMessage(g));
     return 0;
   }
-  const base = u.join(ctx.root.dir, "build");
-  const farm = farmDir(ctx.root);
-  if (ctx.opts.target.length > 0) {
-    mf.findTarget(ctx.root, ctx.opts.target);
-    const dir = u.join(u.join(u.join(base, ctx.opts.profile), ctx.root.name), ctx.opts.target);
-    const p = cl.targetPlan(ctx.opts.profile, ctx.root.name, ctx.opts.target, fs.exists(dir));
+  const root = mf.load(opts.dir);
+  const base = u.join(root.dir, "build");
+  const farm = farmDir(root);
+  if (opts.target.length > 0) {
+    mf.findTarget(root, opts.target);
+    const dir = u.join(u.join(u.join(base, opts.profile), root.name), opts.target);
+    const p = cl.targetPlan(opts.profile, root.name, opts.target, fs.exists(dir));
     if (cl.nothing(p)) {
       u.eline(cl.message(p));
       return 0;
@@ -422,9 +423,9 @@ export fn clean(ctx: Ctx): f64 {
     u.eline("     " + cl.message(p));
     return 0;
   }
-  const profileOnly = ctx.opts.profileGiven && ctx.opts.target.length === 0 && ctx.opts.words.length === 0;
+  const profileOnly = opts.profileGiven && opts.target.length === 0 && opts.words.length === 0;
   const p = profileOnly
-    ? cl.plan(ctx.opts.profile, true, fs.exists(u.join(base, ctx.opts.profile)), false)
+    ? cl.plan(opts.profile, true, fs.exists(u.join(base, opts.profile)), false)
     : cl.plan("", false, fs.exists(base), fs.exists(farm));
   if (cl.nothing(p)) {
     u.eline(cl.message(p));

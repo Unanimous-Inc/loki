@@ -463,8 +463,12 @@ only `build/<profile>/<package>/<name>` for that target, leaves the rest of
 --global` removes the global link farm under `$LOKI_PREFIX` (default `~/.loki`)
 — the bin links that point into `apps/`, `apps/` itself and the module shims
 under `lib/` — leaving the project's `build/` and `.loki/` and any other files
-in the prefix alone. `loki build` recreates the module shims it needs, and
-`loki install` restores the links.
+in the prefix alone, and works outside a package. `loki build` recreates the
+module shims it needs, and `loki install` restores the links.
+
+The commands that never run the compiler — `clean`, `install`, `publish`,
+`list`, `verify`, `script`, `add` and `remove` — answer before the toolchain is
+resolved, so a missing or unsupported Tandem does not block them.
 
 ```
 $ loki store
