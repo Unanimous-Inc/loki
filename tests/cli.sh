@@ -746,6 +746,54 @@ else
   bad "root package clean gave status $status" "$out; $(ls -la ../tool 2>&1)"
 fi
 
+(cd "$work/ws/app" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+if [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/bench" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "target clean fixture has app, tests and bench build directories"
+else
+  bad "target clean fixture did not build" "$(find "$work/ws/app/build" -maxdepth 4 -type d 2>&1)"
+fi
+
+out=$(cd "$work/ws/app" && "$loki" clean --target tests 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev/app/tests' \
+   && [ ! -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/build/dev/app/bench" ] \
+   && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target removes only that target's build directory"
+else
+  bad "clean --target tests gave status $status" "$out; $(find "$work/ws/app/build" -maxdepth 4 -type d 2>&1)"
+fi
+
+out=$(cd "$work/ws/app" && "$loki" clean --target nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no target named 'nope'" \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target refuses an unknown target and removes nothing"
+else
+  bad "clean --target nope gave status $status" "$out"
+fi
+
+out=$(cd "$work/ws/app" && "$loki" clean --target tests --profile release 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean' \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "clean --target with a missing profile reports nothing and removes nothing"
+else
+  bad "clean --target tests --profile release gave status $status" "$out"
+fi
+
+out=$(cd "$work/ws/app" && "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -d "$work/ws/app/build/dev/app/tests" ] \
+   && [ -d "$work/ws/app/build/dev/app/app" ] && [ -d "$work/ws/app/.loki" ]; then
+  ok "build after clean --target rebuilds that target"
+else
+  bad "build after clean --target gave status $status" "$out"
+fi
+
+(cd "$work/ws/app" && "$loki" clean >/dev/null 2>&1)
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {

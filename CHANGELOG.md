@@ -8,6 +8,9 @@
   `package.tdm`'s `version` before sending anything; the command is exercised
   end to end by installing its published tarball into a clean store and by
   refusing a tampered catalog digest.
+- `loki clean --target <name>` removes only `build/<profile>/<package>/<name>`
+  for that target, leaves the rest of `build/` and `.loki/` alone, and refuses
+  an unknown target by name.
 - `loki clean` removes `build/` and `.loki/` (bin links, app binaries and
   module shims) while leaving `loki.lock`, `loki.toon` and the shared store
   untouched; `loki clean --profile <name>` removes only `build/<name>` and

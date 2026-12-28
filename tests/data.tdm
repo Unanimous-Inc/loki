@@ -649,5 +649,10 @@ const cleanProfile = clean.plan("dev", true, true, true);
 assert(cleanProfile.build && cleanProfile.profile === "dev" && !cleanProfile.farm && clean.message(cleanProfile) === "Removed build/dev", clean.message(cleanProfile));
 const cleanProfileMissing = clean.plan("dev", true, false, true);
 assert(clean.nothing(cleanProfileMissing) && clean.message(cleanProfileMissing) === "loki: nothing to clean", clean.message(cleanProfileMissing));
+const cleanTarget = clean.targetPlan("dev", "app", "tests", true);
+assert(cleanTarget.build && cleanTarget.profile === "dev" && cleanTarget.pkg === "app" && cleanTarget.target === "tests" && !cleanTarget.farm, "target clean names the target and leaves the farm");
+assert(clean.message(cleanTarget) === "Removed build/dev/app/tests", clean.message(cleanTarget));
+const cleanTargetMissing = clean.targetPlan("release", "app", "tests", false);
+assert(clean.nothing(cleanTargetMissing) && clean.message(cleanTargetMissing) === "loki: nothing to clean", clean.message(cleanTargetMissing));
 
-println("data: " + String(265) + " assertions ok");
+println("data: " + String(268) + " assertions ok");

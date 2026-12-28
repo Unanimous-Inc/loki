@@ -359,6 +359,18 @@ export async fn bench(ctx: Ctx): f64 {
 export fn clean(ctx: Ctx): f64 {
   const base = u.join(ctx.root.dir, "build");
   const farm = farmDir(ctx.root);
+  if (ctx.opts.target.length > 0) {
+    mf.findTarget(ctx.root, ctx.opts.target);
+    const dir = u.join(u.join(u.join(base, ctx.opts.profile), ctx.root.name), ctx.opts.target);
+    const p = cl.targetPlan(ctx.opts.profile, ctx.root.name, ctx.opts.target, fs.exists(dir));
+    if (cl.nothing(p)) {
+      u.eline(cl.message(p));
+      return 0;
+    }
+    fs.rm(dir, { recursive: true, force: true });
+    u.eline("     " + cl.message(p));
+    return 0;
+  }
   const profileOnly = ctx.opts.profileGiven && ctx.opts.target.length === 0 && ctx.opts.words.length === 0;
   const p = profileOnly
     ? cl.plan(ctx.opts.profile, true, fs.exists(u.join(base, ctx.opts.profile)), false)
