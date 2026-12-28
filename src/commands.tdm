@@ -185,7 +185,7 @@ export interface Work {
 }
 
 fn workFor(ctx: Ctx, check: boolean): Work {
-  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, check));
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, check, ctx.opts.compilerVersion));
   const state = b.loadState(plan.buildDir);
   const stale = b.stale(plan, state, ctx.opts.force);
   return { plan: plan, stale: stale, cached: plan.units.length - stale.length };
@@ -270,7 +270,7 @@ export async fn run(ctx: Ctx): f64 {
   requireOfflineStore(ctx);
   const code = await buildTarget(ctx, target);
   if (code !== 0) { return code; }
-  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false, ctx.opts.compilerVersion));
   const units = g.unitsOf(plan, target);
   if (units.length === 0) { throw new Error("target '" + target + "' has no units"); }
   const program = units[0].artifact;
@@ -282,7 +282,7 @@ export async fn run(ctx: Ctx): f64 {
 
 async fn buildTarget(ctx: Ctx, target: string): f64 {
   const t0 = Date.now();
-  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false));
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, target, false, ctx.opts.compilerVersion));
   const state = b.loadState(plan.buildDir);
   const stale = b.stale(plan, state, ctx.opts.force);
   if (stale.length === 0) {
@@ -303,7 +303,7 @@ async fn buildTarget(ctx: Ctx, target: string): f64 {
 // Builds every target of a kind, then runs each unit's binary in graph order.
 async fn runKind(ctx: Ctx, kind: string, label: string): f64 {
   requireOfflineStore(ctx);
-  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false));
+  const plan = g.plan(ctx.root, ctx.locked, g.options(ctx.opts.profile, ctx.opts.target, false, ctx.opts.compilerVersion));
   const targets = g.targetsOfKind(plan, kind);
   if (targets.length === 0) {
     throw new Error(ctx.root.name + " has no " + kind + " target");
