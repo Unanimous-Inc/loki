@@ -820,6 +820,15 @@ else
   bad "clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
 fi
 
+out=$(cd "$work/ws/cleanapp" && LOKI_PREFIX="$gprefix" "$loki" clean --global 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'loki: nothing to clean' \
+   && [ -f "$gprefix/bin/other" ]; then
+  ok "clean --global reports nothing when the prefix has no link farm"
+else
+  bad "clean --global with nothing gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
