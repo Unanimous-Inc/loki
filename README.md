@@ -35,7 +35,9 @@ loki tandem install | list | use | default | current | uninstall
 ```
 
 Dependency commands read and write the lockfile: `install`, `add <name|path>`,
-`remove <name>`, `refresh`, `list`, `verify`; `loki why <name>` reads the lock
+`remove <name>`, `refresh`; `loki list` and `loki verify` read the manifest and
+the lock as they are — a missing or stale lock is refused by name and nothing
+is resolved, fetched or written; `loki why <name>` reads the lock
 and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
 transitive, path and orphan entries; `loki outdated` compares the lock with the
