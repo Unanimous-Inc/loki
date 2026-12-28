@@ -1551,6 +1551,14 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; t
 else
   bad "install --locked with no lock gave status $status" "$out"
 fi
+out=$(cd "$work/nolock" && "$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing; run `loki install`' \
+   && [ ! -f "$work/nolock/loki.lock" ]; then
+  ok "list with no lock names the missing file and writes none"
+else
+  bad "list with no lock gave status $status" "$out"
+fi
 
 mkdir -p "$work/lockver/src"
 printf 'name = "lockver"\nloki = "loki.toon"\n' > "$work/lockver/package.tdm"
