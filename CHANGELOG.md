@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `loki list` reads the manifest and `loki.lock` as they are: it no longer
+  resolves a stale lock, fetches the catalog or writes `.loki/lib` shims, and
+  refuses a missing or stale lock by name.
 - `loki verify`, `loki audit` and `loki doctor` fail when a locked package or
   path dependency has no module shim, or a shim that points at any file other
   than the entry the package declares; `loki install` rewrites a shim that
