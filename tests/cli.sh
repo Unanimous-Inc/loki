@@ -794,6 +794,32 @@ fi
 
 (cd "$work/ws/app" && "$loki" clean >/dev/null 2>&1)
 
+gprefix="$work/globalprefix"
+(cd ../tool && "$loki" build >/dev/null 2>&1)
+(cd "$work/ws/cleanapp" && "$loki" install >/dev/null 2>&1 && "$loki" build >/dev/null 2>&1)
+(cd "$work/ws/cleanapp" && LOKI_PREFIX="$gprefix" "$loki" install --global >/dev/null 2>&1)
+mkdir -p "$gprefix/bin"
+printf '#!/bin/sh\necho other\n' > "$gprefix/bin/other"
+if [ -L "$gprefix/bin/tool" ] && [ -f "$gprefix/apps/tool/src-main.bin" ] \
+   && [ -d "$gprefix/lib/tool" ] && [ -d "$work/ws/cleanapp/build/dev" ] \
+   && [ -d "$work/ws/cleanapp/.loki" ]; then
+  ok "global clean fixture has prefix links, app binaries and module shims"
+else
+  bad "global clean fixture did not install" "$(ls -la "$gprefix" "$gprefix/bin" "$gprefix/apps" "$gprefix/lib" 2>&1)"
+fi
+
+out=$(cd "$work/ws/cleanapp" && LOKI_PREFIX="$gprefix" "$loki" clean --global 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "Removed global bin links, app binaries and module shims under $gprefix" \
+   && [ ! -e "$gprefix/bin/tool" ] && [ ! -L "$gprefix/bin/tool" ] \
+   && [ ! -L "$gprefix/bin/tool-alt" ] && [ ! -d "$gprefix/apps" ] \
+   && [ ! -d "$gprefix/lib/tool" ] && [ -f "$gprefix/bin/other" ] \
+   && [ -d "$work/ws/cleanapp/build/dev" ] && [ -d "$work/ws/cleanapp/.loki" ]; then
+  ok "clean --global removes prefix links, app binaries and module shims and leaves the project alone"
+else
+  bad "clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
