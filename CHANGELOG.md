@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `loki script` reads `loki.toon` alone: it needs no `loki.lock`, never
+  resolves or writes one, and works without a compiler.
 - Unit fingerprints carry the selected Tandem version (`TANDEM`, `.tandem-version`
   or the default) instead of the runtime that built loki, so switching Tandem
   rebuilds every unit.

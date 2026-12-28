@@ -574,6 +574,69 @@ else
   bad "script positional then -- arguments gave status $status" "$out"
 fi
 
+mkdir -p "$work/scriptbare/src"
+printf 'name = "scriptbare"\nloki = "loki.toon"\n' > "$work/scriptbare/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nscripts[2]{name,run}:\n  hi,echo hi $1\n  here,pwd\n' > "$work/scriptbare/loki.toon"
+printf 'println("scriptbare");\n' > "$work/scriptbare/src/main.tdm"
+out=$(cd "$work/scriptbare" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -qF 'hi = echo hi $1' \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script lists scripts without a lock and writes none"
+else
+  bad "script listing without a lock gave status $status" "$out; $(ls -la "$work/scriptbare" 2>&1)"
+fi
+
+out=$(cd "$work/scriptbare" && "$loki" script hi --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^hi' \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script --offline runs without a lock"
+else
+  bad "script --offline without a lock gave status $status" "$out"
+fi
+
+out=$(cd "$work/scriptbare" && "$loki" script hi world --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hi world" ] \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script passes arguments without a lock"
+else
+  bad "script with arguments without a lock gave status $status" "$out"
+fi
+
+mkdir -p "$work/scriptreq/src"
+printf 'name = "scriptreq"\nloki = "loki.toon"\n' > "$work/scriptreq/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nrequire[1]{name,version}:\n  ansi,0.1.0\nscripts[1]{name,run}:\n  hi,echo hi from scriptreq\n' > "$work/scriptreq/loki.toon"
+printf 'println("scriptreq");\n' > "$work/scriptreq/src/main.tdm"
+out=$(cd "$work/scriptreq" && "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'hi from scriptreq' \
+   && [ ! -e "$work/scriptreq/loki.lock" ]; then
+  ok "script runs a package with uninstalled requirements and writes no lock"
+else
+  bad "script with a requirement and no lock gave status $status" "$out; $(ls -la "$work/scriptreq" 2>&1)"
+fi
+
+mkdir -p "$work/scriptnone"
+out=$(cd "$work/scriptnone" && "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "script outside a package names the missing package"
+else
+  bad "script outside a package gave status $status" "$out"
+fi
+
+printf 'lockfile = 1\n' > "$work/scriptbare/loki.lock"
+out=$(cd "$work/scriptbare" && "$loki" script hi again 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hi again" ] \
+   && [ "$(cat "$work/scriptbare/loki.lock")" = "lockfile = 1" ]; then
+  ok "script leaves an existing loki.lock untouched"
+else
+  bad "script with an existing lock gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
