@@ -861,6 +861,15 @@ else
   bad "clean --profile outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
 fi
 
+out=$(cd "$bareout" && "$loki" clean --target tests 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm' \
+   && [ -d "$bareout/.loki" ]; then
+  ok "clean --target outside a package names the missing package and removes nothing"
+else
+  bad "clean --target outside a package gave status $status" "$out"
+fi
+
 # ------------------------------------------------ commands that never compile
 
 mkdir -p "$work/nocc/src"
