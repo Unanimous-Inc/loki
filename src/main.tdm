@@ -6,7 +6,6 @@
 import * as cmd from "./commands.tdm";
 import * as mf from "./manifest.tdm";
 import * as publish from "./publish.tdm";
-import * as lock from "./lock.tdm";
 import * as toolchain from "./toolchain.tdm";
 import * as update from "./update.tdm";
 import * as offline from "./offline.tdm";
@@ -226,11 +225,8 @@ async fn main(): f64 {
     return toolchain.command(opts.dir, opts.words);
   }
 
-  const picked = toolchain.resolve(opts.dir);
-  opts.compiler = picked.bin;
-  opts.compilerVersion = picked.version;
-  toolchain.requireSupported(picked.version);
-
+  // Commands that never run the compiler answer before the toolchain is
+  // resolved: a missing or unsupported tandem must not block them.
   if (command === "clean") { return cmd.clean(opts); }
 
   if (command === "publish") {
@@ -257,18 +253,28 @@ async fn main(): f64 {
     if (opts.offline) { throw new Error(offline.network("remove", "resolve dependencies")); }
     return cmd.remove(cmd.ctxLoose(opts), opts.words[0]);
   }
+  if (command === "list") { return cmd.list(cmd.ctxFor(opts)); }
+  if (command === "verify") { return cmd.verify(cmd.ctxFor(opts)); }
+  if (command === "script") {
+    return cmd.script(cmd.ctxFor(opts), opts.words.length === 0 ? "" : opts.words[0]);
+  }
+
+  if (command !== "build" && command !== "check" && command !== "run"
+      && command !== "test" && command !== "bench") {
+    usageError("unknown command '" + command + "'");
+  }
+
+  const picked = toolchain.resolve(opts.dir);
+  opts.compiler = picked.bin;
+  opts.compilerVersion = picked.version;
+  toolchain.requireSupported(picked.version);
+
   const ctx = cmd.ctxFor(opts);
   if (command === "build") { return await cmd.build(ctx); }
   if (command === "check") { return await cmd.check(ctx); }
   if (command === "run") { return await cmd.run(ctx); }
   if (command === "test") { return await cmd.tests(ctx); }
   if (command === "bench") { return await cmd.bench(ctx); }
-  if (command === "list") { return cmd.list(ctx); }
-  if (command === "verify") { return cmd.verify(ctx); }
-  if (command === "script") {
-    return cmd.script(ctx, opts.words.length === 0 ? "" : opts.words[0]);
-  }
-  usageError("unknown command '" + command + "'");
   return 1;
 }
 
