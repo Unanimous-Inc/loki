@@ -392,7 +392,6 @@ fn globalShims(prefix: string): string[] {
 }
 
 export fn clean(opts: Options): f64 {
-  const root = mf.load(opts.dir);
   if (opts.globalInstall) {
     const prefix = globalPrefixDir();
     const links = globalLinks(prefix);
@@ -409,6 +408,7 @@ export fn clean(opts: Options): f64 {
     u.eline("     " + cl.globalMessage(g));
     return 0;
   }
+  const root = mf.load(opts.dir);
   const base = u.join(root.dir, "build");
   const farm = farmDir(root);
   if (opts.target.length > 0) {
