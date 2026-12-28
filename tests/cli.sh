@@ -4106,6 +4106,49 @@ else
   skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
+
+# -------------------------------------------------------------------- store gc
+
+gcroot="$work/gc-ws"
+gstore="$work/gc-store"
+gc_locked_sha() {
+  awk -v pkg="\"$1\"" '$1 == "package" && $2 == pkg { f = 1 } f && $1 == "sha256" { gsub(/"/, "", $3); print $3; exit }' "$2"
+}
+gc_project() {
+  mkdir -p "$1/src"
+  printf 'name = "%s"\nloki = "loki.toon"\n' "$2" > "$1/package.tdm"
+  printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  %s\n' "$port" "$3" > "$1/loki.toon"
+  printf 'println("%s");\n' "$2" > "$1/src/main.tdm"
+}
+gc_project "$gcroot/one" one hello,0.2.0
+gc_project "$gcroot/two" two hello,0.2.0
+gc_project "$gcroot/scratch" scratch gizmo,0.2.0
+gc_installed=1
+(cd "$gcroot/one" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+(cd "$gcroot/two" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+(cd "$gcroot/scratch" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+if [ "$gc_installed" -eq 1 ] && [ -f "$gcroot/one/loki.lock" ] && [ -f "$gcroot/two/loki.lock" ] \
+   && [ -f "$gcroot/scratch/loki.lock" ]; then
+  ok "the gc fixtures install into an isolated store"
+else
+  bad "gc fixture install failed" "$(ls -l "$gcroot" 2>&1)"
+fi
+
+hello_sha=$(gc_locked_sha hello "$gcroot/one/loki.lock")
+gizmo_sha=$(gc_locked_sha gizmo "$gcroot/scratch/loki.lock")
+rm -rf "$gcroot/scratch"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha$" \
+   && ! printf '%s' "$out" | grep -q "$hello_sha" \
+   && printf '%s' "$out" | grep -q "Would remove 1 store entry(ies)" \
+   && [ -d "$gstore/$gizmo_sha" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc --dry-run names the unreferenced blob and removes nothing"
+else
+  bad "loki gc --dry-run gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
