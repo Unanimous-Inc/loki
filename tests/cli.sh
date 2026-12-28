@@ -4195,6 +4195,73 @@ else
   bad "aged --keep prune gave status $status" "$out"
 fi
 
+
+gc_project "$gcroot/scratch3" scratch3 gizmo,0.2.0
+(cd "$gcroot/scratch3" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1)
+gizmo_sha3=$(gc_locked_sha gizmo "$gcroot/scratch3/loki.lock")
+rm -rf "$gcroot/scratch3"
+mkdir -p "$work/gc-no-projects"
+out=$(cd "$work/gc-no-projects" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no loki.lock found" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a directory with no project lock"
+else
+  bad "gc with no projects gave status $status" "$out"
+fi
+
+mkdir -p "$gcroot/bad"
+printf 'not a lock\n' > "$gcroot/bad/loki.lock"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "cannot read" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a malformed lock before removing anything"
+else
+  bad "gc with a malformed lock gave status $status" "$out"
+fi
+rm -rf "$gcroot/bad"
+
+mkdir -p "$gcroot/badsha"
+cat > "$gcroot/badsha/loki.lock" <<'BADLOCK'
+lockfile = 1
+catalog = "http://127.0.0.1:1/index.tdm"
+
+package "hello" {
+  version = "0.1.0"
+  url     = "http://127.0.0.1:1/hello-0.1.0.tar.gz"
+  sha256  = "abc"
+  tree    = "def"
+  require = []
+}
+BADLOCK
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "malformed sha256 'abc'" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a lock with a malformed sha256 before removing anything"
+else
+  bad "gc with a malformed lock digest gave status $status" "$out"
+fi
+rm -rf "$gcroot/badsha"
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep banana 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q -- "--keep wants a duration" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a malformed --keep window"
+else
+  bad "gc with a malformed --keep gave status $status" "$out"
+fi
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ ! -e "$gstore/$gizmo_sha3" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc removes the orphan after the refused runs leave the store intact"
+else
+  bad "gc after refusals gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
