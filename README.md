@@ -456,7 +456,9 @@ be using it.
 
 `loki clean` removes `build/` and `.loki/` — the project link farm with its bin
 links, app binaries and module shims — while leaving `loki.lock`, `loki.toon`
-and the shared store untouched. `loki clean --profile <name>` removes only
+and the shared store untouched; it works outside a package too, cleaning the
+current directory, while `--target` still needs a package to look the target
+up. `loki clean --profile <name>` removes only
 `build/<name>` and leaves `.loki/` alone; `loki clean --target <name>` removes
 only `build/<profile>/<package>/<name>` for that target, leaves the rest of
 `build/` and `.loki/` alone, and refuses an unknown target by name. `loki clean
@@ -655,7 +657,7 @@ and names the catalog it asked.
 ## Diagnostics
 
 `loki doctor` checks the pieces a project depends on and prints one line per
-check, `ok` or `FAIL`, with a detail that names what is broken and the command
+check, `ok`, `skip` or `FAIL`, with a detail that names what is broken and the command
 that repairs it. It exits 1 when any check fails:
 
 ```
@@ -681,8 +683,11 @@ store tree matches the lock), `links` (every declared binary has its link),
 named by the project, or the default, is reachable when the project has
 registry requirements or names a catalog; with `--offline` the check is
 reported as `skipped (--offline)` instead of fetching). A missing lock skips
-the locked check; a missing package skips every project check. `loki doctor`
-does not resolve or write anything.
+the locked check; a missing package skips every project check. A missing or
+unsupported Tandem prints `skip compiler …; build commands need a supported
+Tandem` and does not fail the run, because none of the other checks needs a
+compiler; the summary counts it as skipped (`doctor: 8 check(s) ok, 1
+skipped`). `loki doctor` does not resolve or write anything.
 
 ## Auditing the lock and store
 
