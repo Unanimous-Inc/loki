@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Unit fingerprints carry the selected Tandem version (`TANDEM`, `.tandem-version`
+  or the default) instead of the runtime that built loki, so switching Tandem
+  rebuilds every unit.
 - `loki doctor` reports a missing or unsupported Tandem as `skip compiler` and
   still exits 0 when every other check passes, because none of the other checks
   needs a compiler; the summary counts skipped checks.

@@ -51,14 +51,15 @@ export fn pkgOf(m: Manifest, deps: string[], contribution: string): Pkg {
   return { m: m, deps: deps, contribution: contribution };
 }
 
-export fn options(profile: string, target: string, check: boolean): PlanOptions {
-  return { profile: profile, target: target, check: check };
+export fn options(profile: string, target: string, check: boolean, compiler: string): PlanOptions {
+  return { profile: profile, target: target, check: check, compiler: compiler };
 }
 
 export interface PlanOptions {
   profile: string;
   target: string;     // "" for all
   check: boolean;     // turn executables into typechecks
+  compiler: string;   // the selected Tandem's version, part of every fingerprint
 }
 
 fn unitKey(pkg: string, target: string, rel: string): string {
@@ -279,7 +280,7 @@ export fn plan(root: Manifest, locked: Lock, opts: PlanOptions): Graph {
         }
         const input = u.pairsDigest(pairs, "imports");
         const ownFp = u.sha("loki-unit/1\n" + action + "\n" + opts.profile + "\n" + flags.join(" ")
-          + "\n" + rel + "\n" + t.name + "\n" + input + "\n" + process.versions.tandem);
+          + "\n" + rel + "\n" + t.name + "\n" + input + "\n" + opts.compiler);
         const unit: Unit = {
           key: unitKey(p.m.name, t.name, rel),
           label: p.m.name + " " + t.name + " " + rel,

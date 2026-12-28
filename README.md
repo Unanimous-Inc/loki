@@ -222,7 +222,8 @@ A unit is one compiler invocation. Its fingerprint is a sha256 over:
 - the unit's own file and every `.tdm` file it reaches through `import`
   statements (transitively, resolved on disk),
 - the action (`build` or `check`), the target name and the profile's flags,
-- the compiler version.
+- the selected Tandem's version (`TANDEM`, `.tandem-version` or the default),
+  so switching Tandem rebuilds every unit.
 
 Nothing else. No timestamps, no file sizes, no directory listing order: `touch`
 alone rebuilds nothing, and a change to a module rebuilds exactly the units that

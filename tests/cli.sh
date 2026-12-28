@@ -4139,6 +4139,71 @@ else
   skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
+# -------------------------------------------- the selected compiler version
+
+compver_real=${TANDEM:-$(command -v tandem)}
+mkcompver() {
+  mkdir -p "$work/$1/bin"
+  printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "tandem %s"; exit 0; fi\nTANDEM_RUNTIME="%s/runtime"; export TANDEM_RUNTIME\nexec "%s" "$@"\n' \
+    "$2" "$(cd "$(dirname "$compver_real")/.." && pwd)" "$compver_real" > "$work/$1/bin/tandem"
+  chmod 755 "$work/$1/bin/tandem"
+}
+mkcompver cv-4.13.1 4.13.1
+mkcompver cv-4.13.2 4.13.2
+mkdir -p "$work/compver/src"
+printf 'name = "compver"\nloki = "loki.toon"\n' > "$work/compver/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\n' > "$work/compver/loki.toon"
+printf 'println("compver");\n' > "$work/compver/src/main.tdm"
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt'; then
+  ok "a clean build with one compiler version builds the unit"
+else
+  bad "clean build with compiler 4.13.1 gave status $status" "$out"
+fi
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'nothing to do'; then
+  ok "the same compiler version with unchanged sources rebuilds nothing"
+else
+  bad "second build with the same compiler version gave status $status" "$out"
+fi
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.2/bin/tandem" "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt'; then
+  ok "switching the selected compiler version rebuilds the unit"
+else
+  bad "build with compiler 4.13.2 gave status $status" "$out"
+fi
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt' \
+   && printf '%s' "$out" | grep -q 'compver'; then
+  ok "run rebuilds and runs after the selected compiler version changes"
+else
+  bad "run with compiler 4.13.1 gave status $status" "$out"
+fi
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.2/bin/tandem" "$loki" check 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt'; then
+  ok "check builds its check unit with the selected compiler version"
+else
+  bad "check with compiler 4.13.2 gave status $status" "$out"
+fi
+
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" check 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt'; then
+  ok "check rebuilds its unit after the selected compiler version changes"
+else
+  bad "check with compiler 4.13.1 gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
