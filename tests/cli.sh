@@ -357,6 +357,23 @@ else
   bad "verify still refused after the entry returned" "$out"
 fi
 
+rm -rf .loki/lib/geometry
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '\.loki/lib/geometry is missing' \
+   && [ ! -d .loki/lib/geometry ]; then
+  ok "verify fails a locked dependency whose module shim is missing and leaves the farm alone"
+else
+  bad "verify gave status $status for a missing module shim" "$out; $(ls .loki/lib 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ]; then
+  ok "install restores a module shim that was missing"
+else
+  bad "verify still refused after install restored the shim" "$out"
+fi
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
