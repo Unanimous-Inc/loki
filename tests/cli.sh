@@ -1465,6 +1465,19 @@ cp loki.toon.before loki.toon
 rm -f loki.toon.before
 
 cp loki.toon loki.toon.before
+set_require hello,0.2.0
+out=$("$loki" verify 2>&1)
+status=$?
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is out of date' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0' && ! grep -q 'package "hello"' loki.lock; then
+  ok "verify reports a stale lock instead of resolving or writing it"
+else
+  bad "verify with a stale lock gave status $status" "$out"
+fi
+
+cp loki.toon loki.toon.before
 sed -i '/^catalog: /d' loki.toon
 "$loki" list >/dev/null 2>&1
 out=$("$loki" install --locked 2>&1)
