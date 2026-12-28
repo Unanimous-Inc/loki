@@ -62,8 +62,8 @@ export interface Ctx {
 
 export fn ctxFor(opts: Options): Ctx {
   const root = mf.load(opts.dir);
-  const live = opts.compilerVersion.length > 0 ? opts.compilerVersion : process.versions.tandem;
-  if (root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
+  const live = opts.compilerVersion;
+  if (live.length > 0 && root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
@@ -105,8 +105,8 @@ export fn ctxFor(opts: Options): Ctx {
 // they are, without resolving first, because resolving is what the command does.
 export fn ctxLoose(opts: Options): Ctx {
   const root = mf.load(opts.dir);
-  const live = opts.compilerVersion.length > 0 ? opts.compilerVersion : process.versions.tandem;
-  if (root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
+  const live = opts.compilerVersion;
+  if (live.length > 0 && root.compiler.length > 0 && mf.compareVersions(live, root.compiler) < 0) {
     throw new Error("package.tdm wants tandem >= " + root.compiler + ", selected tandem is " + live);
   }
   if (!mf.hasProfile(root, opts.profile)) {
