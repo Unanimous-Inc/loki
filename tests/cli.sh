@@ -627,6 +627,16 @@ else
   bad "script outside a package gave status $status" "$out"
 fi
 
+printf 'lockfile = 1\n' > "$work/scriptbare/loki.lock"
+out=$(cd "$work/scriptbare" && "$loki" script hi again 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hi again" ] \
+   && [ "$(cat "$work/scriptbare/loki.lock")" = "lockfile = 1" ]; then
+  ok "script leaves an existing loki.lock untouched"
+else
+  bad "script with an existing lock gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
