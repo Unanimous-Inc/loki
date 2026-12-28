@@ -839,6 +839,21 @@ else
   bad "install --global after clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
 fi
 
+# ------------------------------------------------ commands that never compile
+
+mkdir -p "$work/nocc/src"
+printf 'name = "nocc"\nloki = "loki.toon"\n' > "$work/nocc/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nscripts[1]{name,run}:\n  hi,echo hi from nocc\n' > "$work/nocc/loki.toon"
+printf 'println("nocc");\n' > "$work/nocc/src/main.tdm"
+
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" install 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ -f "$work/nocc/loki.lock" ]; then
+  ok "install does not need a compiler"
+else
+  bad "install with no compiler gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
