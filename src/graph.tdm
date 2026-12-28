@@ -280,7 +280,7 @@ export fn plan(root: Manifest, locked: Lock, opts: PlanOptions): Graph {
         }
         const input = u.pairsDigest(pairs, "imports");
         const ownFp = u.sha("loki-unit/1\n" + action + "\n" + opts.profile + "\n" + flags.join(" ")
-          + "\n" + rel + "\n" + t.name + "\n" + input + "\n" + process.versions.tandem);
+          + "\n" + rel + "\n" + t.name + "\n" + input + "\n" + opts.compiler);
         const unit: Unit = {
           key: unitKey(p.m.name, t.name, rel),
           label: p.m.name + " " + t.name + " " + rel,
