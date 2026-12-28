@@ -839,6 +839,17 @@ else
   bad "install --global after clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
 fi
 
+bareout="$work/bareout"
+mkdir -p "$bareout/build/dev" "$bareout/.loki/lib/x"
+out=$(cd "$bareout" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d "$bareout/build" ] && [ ! -d "$bareout/.loki" ]; then
+  ok "clean outside a package removes the directory's build and .loki"
+else
+  bad "clean outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
+fi
+
 # ------------------------------------------------ commands that never compile
 
 mkdir -p "$work/nocc/src"
