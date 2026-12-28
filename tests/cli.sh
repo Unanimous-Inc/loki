@@ -1479,7 +1479,7 @@ fi
 
 cp loki.toon loki.toon.before
 sed -i '/^catalog: /d' loki.toon
-"$loki" list >/dev/null 2>&1
+"$loki" install >/dev/null 2>&1
 out=$("$loki" install --locked 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'catalog = "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"' loki.lock; then
