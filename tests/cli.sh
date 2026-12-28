@@ -596,6 +596,15 @@ else
   bad "script --offline without a lock gave status $status" "$out"
 fi
 
+out=$(cd "$work/scriptbare" && "$loki" script hi world --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$out" = "hi world" ] \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script passes arguments without a lock"
+else
+  bad "script with arguments without a lock gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
