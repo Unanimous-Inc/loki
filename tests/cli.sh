@@ -4164,6 +4164,37 @@ else
   bad "loki gc prune gave status $status" "$out"
 fi
 
+
+gc_project "$gcroot/scratch2" scratch2 gizmo,0.2.0
+gc_installed=1
+(cd "$gcroot/scratch2" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+gizmo_sha2=$(gc_locked_sha gizmo "$gcroot/scratch2/loki.lock")
+rm -rf "$gcroot/scratch2"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep 7d 2>&1)
+status=$?
+if [ "$gc_installed" -eq 1 ] && [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha2 (kept: inside --keep 7d)$" \
+   && printf '%s' "$out" | grep -q "Kept 1 unreferenced entry(ies) inside --keep 7d" \
+   && [ -d "$gstore/$gizmo_sha2" ]; then
+  ok "loki gc --keep protects a recent unreferenced blob"
+else
+  bad "loki gc --keep gave status $status" "$out"
+fi
+python3 - "$gstore/$gizmo_sha2" <<'PY'
+import os, sys, time
+t = time.time() - 10 * 86400
+os.utime(sys.argv[1], (t, t))
+PY
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep 7d 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha2$" \
+   && ! printf '%s' "$out" | grep -q "kept: inside --keep" \
+   && [ ! -e "$gstore/$gizmo_sha2" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc --keep prunes an unreferenced blob older than the window"
+else
+  bad "aged --keep prune gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
