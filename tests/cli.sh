@@ -4179,6 +4179,15 @@ else
   bad "build with compiler 4.13.2 gave status $status" "$out"
 fi
 
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '1 units: 1 rebuilt' \
+   && printf '%s' "$out" | grep -q 'compver'; then
+  ok "run rebuilds and runs after the selected compiler version changes"
+else
+  bad "run with compiler 4.13.1 gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
