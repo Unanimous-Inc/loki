@@ -618,6 +618,15 @@ else
   bad "script with a requirement and no lock gave status $status" "$out; $(ls -la "$work/scriptreq" 2>&1)"
 fi
 
+mkdir -p "$work/scriptnone"
+out=$(cd "$work/scriptnone" && "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm'; then
+  ok "script outside a package names the missing package"
+else
+  bad "script outside a package gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
