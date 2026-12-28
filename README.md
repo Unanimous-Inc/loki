@@ -150,7 +150,9 @@ writes is one `TOON.parse` accepts.
   directory through `sh -c` with this terminal attached. Arguments after the
   name, and anything after `--`, become positional parameters (`$1`, `$@`) so
   `run: "echo hello $1"` answers `loki script greet -- world`; the command
-  string itself is not rewritten. `loki script` lists them.
+  string itself is not rewritten. `loki script` lists them. A script reads
+  `loki.toon` alone: it needs no `loki.lock` (and never resolves or writes one)
+  and no compiler, so it runs before `loki install`.
 
 ## Starting a package
 
