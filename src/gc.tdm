@@ -21,28 +21,28 @@ export interface Candidate {
   kept: boolean;
 }
 
-fn badWindow(text: string): Error {
-  return new Error("--keep wants a duration like 30m, 24h or 7d, got '" + text + "'");
+fn badWindow(text: string): string {
+  return "--keep wants a duration like 30m, 24h or 7d, got '" + text + "'";
 }
 
 // A --keep window is a positive whole number followed by s, m, h or d.
 export fn windowMs(text: string): f64 {
-  if (text.length < 2) { throw badWindow(text); }
+  if (text.length < 2) { throw new Error(badWindow(text)); }
   const unit = text[text.length - 1];
   let mult = 0;
   if (unit === "s") { mult = 1000; }
   else if (unit === "m") { mult = 60000; }
   else if (unit === "h") { mult = 3600000; }
   else if (unit === "d") { mult = 86400000; }
-  else { throw badWindow(text); }
+  else { throw new Error(badWindow(text)); }
   const digits = text.slice(0, text.length - 1);
-  if (digits.length === 0) { throw badWindow(text); }
+  if (digits.length === 0) { throw new Error(badWindow(text)); }
   for (let i = 0; i < digits.length; i++) {
     const c = digits[i];
-    if (c < "0" || c > "9") { throw badWindow(text); }
+    if (c < "0" || c > "9") { throw new Error(badWindow(text)); }
   }
   const n = Number(digits);
-  if (!Number.isInteger(n) || n <= 0) { throw badWindow(text); }
+  if (!Number.isInteger(n) || n <= 0) { throw new Error(badWindow(text)); }
   return n * mult;
 }
 
