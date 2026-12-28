@@ -605,6 +605,19 @@ else
   bad "script with arguments without a lock gave status $status" "$out"
 fi
 
+mkdir -p "$work/scriptreq/src"
+printf 'name = "scriptreq"\nloki = "loki.toon"\n' > "$work/scriptreq/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nrequire[1]{name,version}:\n  ansi,0.1.0\nscripts[1]{name,run}:\n  hi,echo hi from scriptreq\n' > "$work/scriptreq/loki.toon"
+printf 'println("scriptreq");\n' > "$work/scriptreq/src/main.tdm"
+out=$(cd "$work/scriptreq" && "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'hi from scriptreq' \
+   && [ ! -e "$work/scriptreq/loki.lock" ]; then
+  ok "script runs a package with uninstalled requirements and writes no lock"
+else
+  bad "script with a requirement and no lock gave status $status" "$out; $(ls -la "$work/scriptreq" 2>&1)"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
