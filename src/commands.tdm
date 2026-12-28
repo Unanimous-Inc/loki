@@ -392,6 +392,22 @@ fn globalShims(prefix: string): string[] {
 }
 
 export fn clean(ctx: Ctx): f64 {
+  if (ctx.opts.globalInstall) {
+    const prefix = globalPrefixDir();
+    const links = globalLinks(prefix);
+    const apps = fs.exists(u.join(prefix, "apps"));
+    const shims = globalShims(prefix);
+    const g = cl.globalPlan(prefix, links.length > 0, apps, shims.length > 0);
+    if (cl.globalNothing(g)) {
+      u.eline(cl.globalMessage(g));
+      return 0;
+    }
+    for (const name of links) { fs.unlink(u.join(prefix, "bin/" + name)); }
+    if (g.apps) { fs.rm(u.join(prefix, "apps"), { recursive: true, force: true }); }
+    for (const name of shims) { fs.rm(u.join(prefix, "lib/" + name), { recursive: true, force: true }); }
+    u.eline("     " + cl.globalMessage(g));
+    return 0;
+  }
   const base = u.join(ctx.root.dir, "build");
   const farm = farmDir(ctx.root);
   if (ctx.opts.target.length > 0) {
