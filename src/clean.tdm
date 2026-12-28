@@ -39,6 +39,22 @@ export fn globalNothing(g: GlobalPlan): boolean {
   return !g.links && !g.apps && !g.shims;
 }
 
+export fn globalMessage(g: GlobalPlan): string {
+  if (globalNothing(g)) { return "loki: nothing to clean"; }
+  const what: string[] = [];
+  if (g.links) { what.push("bin links"); }
+  if (g.apps) { what.push("app binaries"); }
+  if (g.shims) { what.push("module shims"); }
+  let said = "";
+  for (let i = 0; i < what.length; i++) {
+    if (i > 0) {
+      if (i + 1 === what.length) { said = said + " and "; } else { said = said + ", "; }
+    }
+    said = said + what[i];
+  }
+  return "Removed global " + said + " under " + g.dir;
+}
+
 export fn nothing(p: Plan): boolean {
   return !p.build && !p.farm;
 }
