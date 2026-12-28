@@ -574,6 +574,19 @@ else
   bad "script positional then -- arguments gave status $status" "$out"
 fi
 
+mkdir -p "$work/scriptbare/src"
+printf 'name = "scriptbare"\nloki = "loki.toon"\n' > "$work/scriptbare/package.tdm"
+printf 'entry: src/main.tdm\ndeps: []\nscripts[2]{name,run}:\n  hi,echo hi $1\n  here,pwd\n' > "$work/scriptbare/loki.toon"
+printf 'println("scriptbare");\n' > "$work/scriptbare/src/main.tdm"
+out=$(cd "$work/scriptbare" && "$loki" script 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -qF 'hi = echo hi $1' \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script lists scripts without a lock and writes none"
+else
+  bad "script listing without a lock gave status $status" "$out; $(ls -la "$work/scriptbare" 2>&1)"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
