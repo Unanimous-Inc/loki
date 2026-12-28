@@ -1635,7 +1635,7 @@ export async fn doctor(opts: Options): f64 {
     toolchain.requireSupported(picked.version);
     checks.push(doc.check("compiler", true, picked.version + " (" + picked.source + ") at " + picked.bin));
   } catch (e) {
-    checks.push(doc.check("compiler", false, doc.reason(e)));
+    checks.push(doc.skip("compiler", doc.reason(e) + "; build commands need a supported Tandem"));
   }
 
   try {
