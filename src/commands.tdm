@@ -101,6 +101,26 @@ export fn ctxFor(opts: Options): Ctx {
 }
 
 
+// The context for a command that only reports: the manifest and the lock are
+// read as they are, and the link farm is left exactly as it stands, so a shim
+// that is missing or points somewhere else is reported rather than rewritten.
+export fn ctxAsIs(opts: Options): Ctx {
+  const root = mf.load(opts.dir);
+  if (!mf.hasProfile(root, opts.profile)) {
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+  }
+  if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+  const problem = lock.check(root, current, registry.catalogUrl(root));
+  if (problem.length > 0) {
+    throw new Error("loki.lock is out of date: " + problem + "; run `loki install`");
+  }
+  return { root: root, locked: current, opts: opts };
+}
+
 // The context for dependency commands: it reads the manifest and the lock as
 // they are, without resolving first, because resolving is what the command does.
 export fn ctxLoose(opts: Options): Ctx {
