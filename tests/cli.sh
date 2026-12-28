@@ -2297,6 +2297,28 @@ else
 fi
 "$loki" install >/dev/null 2>&1
 
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q 'points at .*src/main.tdm, not .*geometry/src/lib.tdm'; then
+  ok "doctor names a module shim that points somewhere else"
+else
+  bad "doctor with a misdirected module gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+rm -rf .loki/lib/geometry
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q '\.loki/lib/geometry is missing'; then
+  ok "doctor names a dependency with no module shim"
+else
+  bad "doctor with a missing module shim gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
 mkdir -p "$work/emptyproj"
 out=$(cd "$work/emptyproj" && "$loki" doctor 2>&1)
 status=$?
