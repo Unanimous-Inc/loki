@@ -4149,6 +4149,21 @@ else
   bad "loki gc --dry-run gave status $status" "$out"
 fi
 
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha$" \
+   && [ ! -e "$gstore/$gizmo_sha" ] && [ ! -e "$gstore/$gizmo_sha.tree" ] \
+   && [ -d "$gstore/$hello_sha" ] && [ -f "$gstore/$hello_sha/package.tdm" ] \
+   && grep -q "$hello_sha" "$gcroot/one/loki.lock" && grep -q "$hello_sha" "$gcroot/two/loki.lock" \
+   && (cd "$gcroot/one" && LOKI_STORE="$gstore" "$loki" verify >/dev/null 2>&1) \
+   && (cd "$gcroot/two" && LOKI_STORE="$gstore" "$loki" verify >/dev/null 2>&1); then
+  ok "loki gc prunes an unreferenced blob and keeps a blob shared by two projects"
+else
+  bad "loki gc prune gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
