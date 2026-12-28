@@ -20,6 +20,7 @@ import * as tc from "../src/toolchain.tdm";
 import * as offline from "../src/offline.tdm";
 import * as script from "../src/script.tdm";
 import * as clean from "../src/clean.tdm";
+import * as gc from "../src/gc.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -667,4 +668,38 @@ assert(clean.globalMessage(globalAppsShims) === "Removed global app binaries and
 const globalNone = clean.globalPlan("/home/u/.loki", false, false, false);
 assert(clean.globalNothing(globalNone) && clean.globalMessage(globalNone) === "loki: nothing to clean", clean.globalMessage(globalNone));
 
-println("data: " + String(274) + " assertions ok");
+// --- gc -------------------------------------------------------------------
+
+assert(gc.windowMs("30m") === 1800000, "gc window minutes");
+assert(gc.windowMs("24h") === 86400000, "gc window hours");
+assert(gc.windowMs("7d") === 604800000, "gc window days");
+assert(gc.windowMs("90s") === 90000, "gc window seconds");
+const badWindows = ["", "7", "d", "banana", "0d", "1.5h", "-1d"];
+for (const w of badWindows) {
+  let err = "";
+  try { gc.windowMs(w); } catch (e) { err = String(e); }
+  assert(contains(err, "--keep wants a duration"), "gc bad window '" + w + "': " + err);
+}
+const gp1: gc.Project = { dir: "/ws/one", lockFile: "/ws/one/loki.lock", packages: 2,
+  digests: ["a".repeat(64), "b".repeat(64)] };
+const gp2: gc.Project = { dir: "/ws/two", lockFile: "/ws/two/loki.lock", packages: 1,
+  digests: ["b".repeat(64), "c".repeat(64)] };
+const grefs = gc.referenced([gp1, gp2]);
+assert(grefs.length === 3, "gc referenced dedupes lock digests");
+assert(grefs[0] === "a".repeat(64) && grefs[2] === "c".repeat(64), "gc referenced sorts the digests");
+const gcRoot = "/tmp/loki-gc-unit-" + String(process.pid);
+if (fs.exists(gcRoot)) { fs.rm(gcRoot, { recursive: true, force: true }); }
+fs.mkdir(gcRoot + "/" + "a".repeat(64), { recursive: true });
+fs.mkdir(gcRoot + "/" + "d".repeat(64), { recursive: true });
+const gcEntries = [
+  { sha256: "a".repeat(64), tree: "t".repeat(64), valid: true },
+  { sha256: "d".repeat(64), tree: "u".repeat(64), valid: true },
+];
+const gcCands = gc.candidates(gcRoot, gcEntries, ["a".repeat(64)], 0, Date.now());
+assert(gcCands.length === 1 && gcCands[0].entry.sha256 === "d".repeat(64), "gc candidates skip referenced entries");
+assert(!gcCands[0].kept, "gc candidates without a window are prunable");
+const gcKept = gc.candidates(gcRoot, gcEntries, ["a".repeat(64)], 60000, Date.now());
+assert(gcKept.length === 1 && gcKept[0].kept, "gc --keep protects an entry inside the window");
+fs.rm(gcRoot, { recursive: true, force: true });
+
+println("data: " + String(290) + " assertions ok");

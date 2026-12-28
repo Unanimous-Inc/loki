@@ -31,6 +31,7 @@ loki lint             # check package.tdm and loki.toon for errors and publish h
 loki fmt              # rewrite loki.toon in canonical TOON form (--check, --stdout)
 loki audit            # audit loki.lock, the store and installed links (--strict)
 loki store            # list the content-addressed package store (or `loki store clean`)
+loki gc               # remove store entries no loki.lock references (--dry-run, --keep 7d)
 loki tandem install | list | use | default | current | uninstall
 ```
 
@@ -40,8 +41,9 @@ and explains which package requires a name and which lock entry pulls it in;
 `loki tree` prints the whole resolved tree from the lock, marking direct,
 transitive, path and orphan entries; `loki outdated` compares the lock with the
 catalog's latest published versions. `loki search` and `loki info` read the
-catalog and its claims ledger; `loki store` shows the shared package store and
-`loki store clean` empties it; `loki doctor` checks the compiler, store,
+catalog and its claims ledger; `loki store` shows the shared package store,
+`loki store clean` empties it, and `loki gc` prunes entries no project lock
+references; `loki doctor` checks the compiler, store,
 package, path dependencies, lock, locked store trees, links, modules and
 catalog and exits non-zero when any check fails; `loki lint` checks
 `package.tdm` and `loki.toon` for errors and publish hazards without resolving
@@ -57,7 +59,9 @@ output when it succeeds), `--global` (install into `$LOKI_PREFIX`, the old
 `--use-experimental-global-install` spelling is still accepted), `--check` /
 `--stdout` (with `fmt`), `--strict` (with `audit`: treat warnings as failures),
 `--all` / `--json` (with `outdated`), `--lib` (with `init`: create a library
-package instead of a binary).
+package instead of a binary), `--dry-run` (with `publish` or `gc`: name the
+result and write nothing), `--keep <window>` (with `gc`: keep unreferenced
+entries modified within `30m`, `24h` or `7d`).
 
 ## The manifest: `package.tdm` and `loki.toon`
 
@@ -296,8 +300,8 @@ its catalog check and reports it as skipped. Commands whose job is to fetch
 refuse `--offline` by name: `update`, `upgrade`, `refresh`, `add`, `remove`,
 `search`, `info`, `outdated` when packages are locked, `publish` without
 `--dry-run`, and `tandem install`. `verify`, `list`, `why`, `tree`, `audit`,
-`lint`, `fmt`, `init`, `store`, `clean`, `script`, `outdated` with no locked
-packages, and `publish --dry-run` work without the network.
+`lint`, `fmt`, `init`, `store`, `gc`, `clean`, `script`, `outdated` with no
+locked packages, and `publish --dry-run` work without the network.
 
 `verify` recomputes every locked tree digest from the shared store, checks that
 every installed package's entry is where a bare import will look for it, and
@@ -482,6 +486,31 @@ $ loki store clean
 `loki store` lists each entry's sha256, tree digest and whether it still
 verifies (`ok` or `corrupt`); `loki store clean` removes every entry and any
 temporary download or staging directory.
+
+`loki gc` is the safe way to reclaim space: it walks every `loki.lock` under
+the current directory (or `--dir <path>`), names every store entry whose sha256
+no lock references, and removes those entries. A blob referenced by any project
+is never touched — two projects sharing a package both name it in their locks.
+`--dry-run` prints what would be removed and writes nothing. `--keep <window>`
+keeps unreferenced entries modified within the window (`s`, `m`, `h` or `d`,
+for example `--keep 7d`); an older unreferenced blob is pruned as usual.
+
+It refuses before deleting anything when no `loki.lock` is found under the
+root, when a lock cannot be read or parsed, or when a locked sha256 is not a
+64-hex digest. Run it from a directory that contains all the projects sharing
+the store (a workspace folder); a directory with no project lock is refused
+rather than treated as having no references. The lock's sha256 remains the
+trust root — there is still no signature.
+
+```
+$ loki gc --dry-run
+unreferenced 9f2c…
+     Would remove 1 store entry(ies) from /home/you/.loki/store (dry-run; nothing removed)
+
+$ loki gc
+unreferenced 9f2c…
+     Removed 1 store entry(ies) from /home/you/.loki/store
+```
 
 ## The catalog and the registry
 

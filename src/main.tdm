@@ -36,6 +36,7 @@ fn usage(): void {
   u.line("  refresh          look every requirement up again and rewrite loki.lock");
   u.line("  outdated         list locked packages with a newer catalog version");
   u.line("  store            list the content-addressed package store (or `loki store clean`)");
+  u.line("  gc               remove store entries no loki.lock references (--dry-run, --keep <window>)");
   u.line("  list             print the graph in loki.lock");
   u.line("  why <name>       explain why a package is in loki.lock and who requires it");
   u.line("  tree             print the resolved dependency tree from loki.lock");
@@ -73,6 +74,8 @@ fn usage(): void {
   u.line("  --locked          refuse to resolve: fail if loki.lock is out of date");
   u.line("  --offline         use loki.lock and the store only: skip the rolling check and refuse network commands");
   u.line("  --dry-run         with publish: print the tarball, sha256 and lines; send nothing");
+  u.line("                    with gc: name unreferenced entries and remove nothing");
+  u.line("  --keep <window>   with gc: keep unreferenced entries modified within <window> (30m, 24h, 7d)");
   u.line("  --check           with fmt: exit 1 when loki.toon is not canonical; write nothing");
   u.line("  --stdout          with fmt: print the canonical loki.toon; write nothing");
   u.line("  --strict          with audit: treat warnings as failures");
@@ -106,6 +109,7 @@ fn defaults(): cmd.Options {
     compilerVersion: "",
     globalInstall: false,
     dryRun: false,
+    keep: "",
     repo: "",
     check: false,
     stdout: false,
@@ -155,6 +159,13 @@ async fn main(): f64 {
     if (word === "--locked") { opts.locked = true; continue; }
     if (word === "--offline") { opts.offline = true; continue; }
     if (word === "--dry-run") { opts.dryRun = true; continue; }
+    if (word === "--keep") {
+      if (i >= words.length) { usageError("--keep needs a window like 30m, 24h or 7d"); }
+      opts.keep = words[i];
+      i = i + 1;
+      continue;
+    }
+    if (u.startsWith(word, "--keep=")) { opts.keep = word.slice(7); continue; }
     if (word === "--check") { opts.check = true; continue; }
     if (word === "--stdout") { opts.stdout = true; continue; }
     if (word === "--strict") { opts.strict = true; continue; }
@@ -202,6 +213,7 @@ async fn main(): f64 {
   if (!opts.offline) { update.requireCurrent(BUILD); }
 
   if (command === "store") { return cmd.store(opts.words); }
+  if (command === "gc") { return cmd.gcCmd(opts); }
   if (command === "search") {
     if (opts.offline) { throw new Error(offline.network("search", "fetch the catalog")); }
     return cmd.searchCmd(opts.dir, opts.words);

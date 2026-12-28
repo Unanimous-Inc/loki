@@ -7,6 +7,12 @@
   the compiler first, so a missing or unsupported Tandem does not block a
   command that never runs it; `loki clean --global` also works outside a
   package.
+- `loki gc` walks every `loki.lock` under the current directory (or `--dir`)
+  and removes content-addressed store entries no lock references, naming each
+  unreferenced sha256 first. It never touches a blob any project manifest or
+  lock references, supports `--dry-run` and `--keep <window>` (s/m/h/d), and
+  refuses without deleting anything when no project lock is found, a lock is
+  unreadable or malformed, or a locked sha256 is malformed.
 - `loki publish` checks the tarball it built with the install tar-listing
   rule (no links, special entries or escaping paths, with top-level
   `package.tdm` and `loki.toon`) and refuses a version that disagrees with

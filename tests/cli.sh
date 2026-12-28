@@ -4106,6 +4106,162 @@ else
   skip "a bare deps entry resolves through the loader path" "the selected tandem lacks bare package resolution (#588/#665)"
 fi
 
+
+# -------------------------------------------------------------------- store gc
+
+gcroot="$work/gc-ws"
+gstore="$work/gc-store"
+gc_locked_sha() {
+  awk -v pkg="\"$1\"" '$1 == "package" && $2 == pkg { f = 1 } f && $1 == "sha256" { gsub(/"/, "", $3); print $3; exit }' "$2"
+}
+gc_project() {
+  mkdir -p "$1/src"
+  printf 'name = "%s"\nloki = "loki.toon"\n' "$2" > "$1/package.tdm"
+  printf 'entry: src/main.tdm\ndeps: []\ncatalog: "http://127.0.0.1:%s/index.tdm"\nrequire[1]{name,version}:\n  %s\n' "$port" "$3" > "$1/loki.toon"
+  printf 'println("%s");\n' "$2" > "$1/src/main.tdm"
+}
+gc_project "$gcroot/one" one hello,0.2.0
+gc_project "$gcroot/two" two hello,0.2.0
+gc_project "$gcroot/scratch" scratch gizmo,0.2.0
+gc_installed=1
+(cd "$gcroot/one" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+(cd "$gcroot/two" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+(cd "$gcroot/scratch" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+if [ "$gc_installed" -eq 1 ] && [ -f "$gcroot/one/loki.lock" ] && [ -f "$gcroot/two/loki.lock" ] \
+   && [ -f "$gcroot/scratch/loki.lock" ]; then
+  ok "the gc fixtures install into an isolated store"
+else
+  bad "gc fixture install failed" "$(ls -l "$gcroot" 2>&1)"
+fi
+
+hello_sha=$(gc_locked_sha hello "$gcroot/one/loki.lock")
+gizmo_sha=$(gc_locked_sha gizmo "$gcroot/scratch/loki.lock")
+rm -rf "$gcroot/scratch"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --dry-run 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha$" \
+   && ! printf '%s' "$out" | grep -q "$hello_sha" \
+   && printf '%s' "$out" | grep -q "Would remove 1 store entry(ies)" \
+   && [ -d "$gstore/$gizmo_sha" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc --dry-run names the unreferenced blob and removes nothing"
+else
+  bad "loki gc --dry-run gave status $status" "$out"
+fi
+
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha$" \
+   && [ ! -e "$gstore/$gizmo_sha" ] && [ ! -e "$gstore/$gizmo_sha.tree" ] \
+   && [ -d "$gstore/$hello_sha" ] && [ -f "$gstore/$hello_sha/package.tdm" ] \
+   && grep -q "$hello_sha" "$gcroot/one/loki.lock" && grep -q "$hello_sha" "$gcroot/two/loki.lock" \
+   && (cd "$gcroot/one" && LOKI_STORE="$gstore" "$loki" verify >/dev/null 2>&1) \
+   && (cd "$gcroot/two" && LOKI_STORE="$gstore" "$loki" verify >/dev/null 2>&1); then
+  ok "loki gc prunes an unreferenced blob and keeps a blob shared by two projects"
+else
+  bad "loki gc prune gave status $status" "$out"
+fi
+
+
+gc_project "$gcroot/scratch2" scratch2 gizmo,0.2.0
+gc_installed=1
+(cd "$gcroot/scratch2" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1) || gc_installed=0
+gizmo_sha2=$(gc_locked_sha gizmo "$gcroot/scratch2/loki.lock")
+rm -rf "$gcroot/scratch2"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep 7d 2>&1)
+status=$?
+if [ "$gc_installed" -eq 1 ] && [ "$status" -eq 0 ] \
+   && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha2 (kept: inside --keep 7d)$" \
+   && printf '%s' "$out" | grep -q "Kept 1 unreferenced entry(ies) inside --keep 7d" \
+   && [ -d "$gstore/$gizmo_sha2" ]; then
+  ok "loki gc --keep protects a recent unreferenced blob"
+else
+  bad "loki gc --keep gave status $status" "$out"
+fi
+python3 - "$gstore/$gizmo_sha2" <<'PY'
+import os, sys, time
+t = time.time() - 10 * 86400
+os.utime(sys.argv[1], (t, t))
+PY
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep 7d 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q "^unreferenced $gizmo_sha2$" \
+   && ! printf '%s' "$out" | grep -q "kept: inside --keep" \
+   && [ ! -e "$gstore/$gizmo_sha2" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc --keep prunes an unreferenced blob older than the window"
+else
+  bad "aged --keep prune gave status $status" "$out"
+fi
+
+
+gc_project "$gcroot/scratch3" scratch3 gizmo,0.2.0
+(cd "$gcroot/scratch3" && LOKI_STORE="$gstore" "$loki" install >/dev/null 2>&1)
+gizmo_sha3=$(gc_locked_sha gizmo "$gcroot/scratch3/loki.lock")
+rm -rf "$gcroot/scratch3"
+mkdir -p "$work/gc-no-projects"
+out=$(cd "$work/gc-no-projects" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no loki.lock found" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a directory with no project lock"
+else
+  bad "gc with no projects gave status $status" "$out"
+fi
+
+mkdir -p "$gcroot/bad"
+printf 'not a lock\n' > "$gcroot/bad/loki.lock"
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "cannot read" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a malformed lock before removing anything"
+else
+  bad "gc with a malformed lock gave status $status" "$out"
+fi
+rm -rf "$gcroot/bad"
+
+mkdir -p "$gcroot/badsha"
+cat > "$gcroot/badsha/loki.lock" <<'BADLOCK'
+lockfile = 1
+catalog = "http://127.0.0.1:1/index.tdm"
+
+package "hello" {
+  version = "0.1.0"
+  url     = "http://127.0.0.1:1/hello-0.1.0.tar.gz"
+  sha256  = "abc"
+  tree    = "def"
+  require = []
+}
+BADLOCK
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "malformed sha256 'abc'" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a lock with a malformed sha256 before removing anything"
+else
+  bad "gc with a malformed lock digest gave status $status" "$out"
+fi
+rm -rf "$gcroot/badsha"
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc --keep banana 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q -- "--keep wants a duration" \
+   && [ -d "$gstore/$gizmo_sha3" ]; then
+  ok "loki gc refuses a malformed --keep window"
+else
+  bad "gc with a malformed --keep gave status $status" "$out"
+fi
+
+out=$(cd "$gcroot" && LOKI_STORE="$gstore" "$loki" gc 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ ! -e "$gstore/$gizmo_sha3" ] && [ -d "$gstore/$hello_sha" ]; then
+  ok "loki gc removes the orphan after the refused runs leave the store intact"
+else
+  bad "gc after refusals gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
