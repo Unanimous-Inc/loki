@@ -587,6 +587,15 @@ else
   bad "script listing without a lock gave status $status" "$out; $(ls -la "$work/scriptbare" 2>&1)"
 fi
 
+out=$(cd "$work/scriptbare" && "$loki" script hi --offline 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^hi' \
+   && [ ! -e "$work/scriptbare/loki.lock" ]; then
+  ok "script --offline runs without a lock"
+else
+  bad "script --offline without a lock gave status $status" "$out"
+fi
+
 # ------------------------------------------------------------------ bin/links
 
 (
