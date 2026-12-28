@@ -4163,6 +4163,14 @@ else
   bad "clean build with compiler 4.13.1 gave status $status" "$out"
 fi
 
+out=$(cd "$work/compver" && TANDEM="$work/cv-4.13.1/bin/tandem" "$loki" build 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'nothing to do'; then
+  ok "the same compiler version with unchanged sources rebuilds nothing"
+else
+  bad "second build with the same compiler version gave status $status" "$out"
+fi
+
 # ----------------------------------------------------------------- the result
 
 printf '\n%d case(s), %d failure(s)\n' "$count" "$fails"
