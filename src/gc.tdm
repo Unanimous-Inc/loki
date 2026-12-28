@@ -1,0 +1,146 @@
+// `loki gc`: find the store entries no project lock references and remove them.
+// The walk is deliberately conservative: every lock under the given root is
+// read and validated before anything is removed, and a missing, unreadable or
+// malformed lock refuses the run so a partial view never prunes real data.
+
+import { Entry } from "./store.tdm";
+import * as st from "./store.tdm";
+import * as lock from "./lock.tdm";
+import * as u from "./util.tdm";
+
+export interface Project {
+  dir: string;
+  lockFile: string;
+  packages: f64;
+  digests: string[];
+}
+
+export interface Candidate {
+  entry: Entry;
+  modifiedMs: f64;
+  kept: boolean;
+}
+
+function badWindow(text: string): Error {
+  return new Error("--keep wants a duration like 30m, 24h or 7d, got '" + text + "'");
+}
+
+// A --keep window is a positive whole number followed by s, m, h or d.
+export fn windowMs(text: string): f64 {
+  if (text.length < 2) { throw badWindow(text); }
+  const unit = text[text.length - 1];
+  let mult = 0;
+  if (unit === "s") { mult = 1000; }
+  else if (unit === "m") { mult = 60000; }
+  else if (unit === "h") { mult = 3600000; }
+  else if (unit === "d") { mult = 86400000; }
+  else { throw badWindow(text); }
+  const digits = text.slice(0, text.length - 1);
+  if (digits.length === 0) { throw badWindow(text); }
+  for (let i = 0; i < digits.length; i++) {
+    const c = digits[i];
+    if (c < "0" || c > "9") { throw badWindow(text); }
+  }
+  const n = Number(digits);
+  if (!Number.isInteger(n) || n <= 0) { throw badWindow(text); }
+  return n * mult;
+}
+
+fn sortProjects(items: Project[]): void {
+  for (let i = 1; i < items.length; i++) {
+    const item = items[i];
+    let j = i - 1;
+    while (j >= 0 && items[j].dir > item.dir) {
+      items[j + 1] = items[j];
+      j = j - 1;
+    }
+    items[j + 1] = item;
+  }
+}
+
+fn walk(dir: string, out: Project[]): void {
+  const lockFile = u.join(dir, "loki.lock");
+  if (fs.exists(lockFile)) {
+    let parsed: lock.Lock;
+    try {
+      parsed = lock.read(dir);
+    } catch (e) {
+      throw new Error("loki gc: cannot read " + lockFile + ": " + String(e) + " (nothing was removed)");
+    }
+    const digests: string[] = [];
+    for (const p of parsed.packages) {
+      const digest = p.sha256.toLowerCase();
+      if (!u.isSha256(digest)) {
+        throw new Error("loki gc: " + lockFile + ": package " + p.name + " " + p.version
+          + " has malformed sha256 '" + p.sha256 + "'; fix the lock before pruning (nothing was removed)");
+      }
+      digests.push(digest);
+    }
+    const item: Project = { dir: dir, lockFile: lockFile, packages: parsed.packages.length, digests: digests };
+    out.push(item);
+  }
+  const listing = fs.readdir(dir, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name === ".git" || name === ".loki" || name === "build" || name === "vendor" || name === "node_modules") {
+      continue;
+    }
+    if (listing.types[i] !== "dir") { continue; }
+    const child = u.join(dir, name);
+    if (u.clean(child) === u.clean(st.root())) { continue; }
+    walk(child, out);
+  }
+}
+
+export fn projectsUnder(rootDir: string): Project[] {
+  if (!fs.exists(rootDir)) {
+    throw new Error("loki gc: " + rootDir + " does not exist (nothing was removed)");
+  }
+  if (!fs.stat(rootDir).isDirectory) {
+    throw new Error("loki gc: " + rootDir + " is not a directory (nothing was removed)");
+  }
+  const out: Project[] = [];
+  walk(rootDir, out);
+  sortProjects(out);
+  return out;
+}
+
+export fn referenced(projects: Project[]): string[] {
+  const all: string[] = [];
+  for (const p of projects) {
+    for (const digest of p.digests) { all.push(digest); }
+  }
+  const unique = u.dedupe(all);
+  unique.sort();
+  return unique;
+}
+
+fn contains(items: string[], name: string): boolean {
+  for (const item of items) {
+    if (item === name) { return true; }
+  }
+  return false;
+}
+
+// Every store entry no lock references, with whether a --keep window protects
+// it. An entry younger than the window is kept; the caller decides what to do
+// with the rest (`--dry-run` only names them).
+export fn candidates(rootDir: string, entries: Entry[], refs: string[], keepMs: f64, nowMs: f64): Candidate[] {
+  const out: Candidate[] = [];
+  for (const e of entries) {
+    const key = e.sha256.toLowerCase();
+    if (contains(refs, key)) { continue; }
+    let modified = 0;
+    try {
+      modified = fs.stat(st.entryPath(rootDir, e.sha256)).mtimeMs;
+    } catch (err) {
+      modified = 0;
+    }
+    let kept = false;
+    if (keepMs > 0 && modified > 0) {
+      if (nowMs - modified < keepMs) { kept = true; }
+    }
+    out.push({ entry: e, modifiedMs: modified, kept: kept });
+  }
+  return out;
+}
