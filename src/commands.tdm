@@ -101,6 +101,26 @@ export fn ctxFor(opts: Options): Ctx {
 }
 
 
+// The context for a command that only reports: the manifest and the lock are
+// read as they are, and the link farm is left exactly as it stands, so a shim
+// that is missing or points somewhere else is reported rather than rewritten.
+export fn ctxAsIs(opts: Options): Ctx {
+  const root = mf.load(opts.dir);
+  if (!mf.hasProfile(root, opts.profile)) {
+    throw new Error("loki.toon: no profile named '" + opts.profile + "' (have: " + root.profiles.join(", ") + ")");
+  }
+  if (opts.target.length > 0) { mf.findTarget(root, opts.target); }
+  if (!lock.exists(opts.dir)) {
+    throw new Error("loki.lock is missing; run `loki install`");
+  }
+  const current = lock.read(opts.dir);
+  const problem = lock.check(root, current, registry.catalogUrl(root));
+  if (problem.length > 0) {
+    throw new Error("loki.lock is out of date: " + problem + "; run `loki install`");
+  }
+  return { root: root, locked: current, opts: opts };
+}
+
 // The context for dependency commands: it reads the manifest and the lock as
 // they are, without resolving first, because resolving is what the command does.
 export fn ctxLoose(opts: Options): Ctx {
@@ -993,14 +1013,14 @@ fn withBins(ctx: Ctx, run: string): string {
 export fn installModule(root: InstallRoot, m: mf.Manifest): void {
   const dest = u.join(root.libRoot, m.name);
   if (u.clean(u.abs(m.dir, root.libRoot)) === u.clean(dest)) { return; }
+  const want = u.abs(m.entry, m.dir);
   if (!fs.exists(dest)) {
-    writeShim(root.libRoot, m.name, u.abs(m.entry, m.dir));
+    writeShim(root.libRoot, m.name, want);
     return;
   }
-  let old = "";
-  try { old = mf.load(dest).entry; } catch (e) { old = ""; }
-  if (old === m.entry) { return; }
-  writeShim(root.libRoot, m.name, u.abs(m.entry, m.dir));
+  const old = shimEntry(dest);
+  if (old.length > 0 && u.clean(old) === u.clean(want)) { return; }
+  writeShim(root.libRoot, m.name, want);
 }
 
 export fn uninstallModule(root: InstallRoot, name: string): void {
@@ -1020,11 +1040,16 @@ fn shimEntry(dir: string): string {
   }
 }
 
-// "" when the module resolves or is not installed at all, else the reason a
-// bare import of it would fail.
-export fn badModule(root: InstallRoot, name: string): string {
+// "" when the module resolves, else the reason a bare import of it would fail:
+// the shim is missing, names no entry, points at a file that is not there, or
+// points at some other file than the entry the package declares. `expected` is
+// that entry as an absolute path, or "" when it cannot be read (the store entry
+// is already reported by the lock check).
+export fn badModule(root: InstallRoot, name: string, expected: string): string {
   const dest = u.join(root.libRoot, name);
-  if (!fs.exists(dest)) { return ""; }
+  if (!fs.exists(dest)) {
+    return root.label + "/" + name + " is missing, so a bare import of " + name + " will not resolve";
+  }
   const entry = shimEntry(dest);
   if (entry.length === 0) {
     return root.label + "/" + name + " is not importable: its package.tdm names no entry";
@@ -1032,7 +1057,20 @@ export fn badModule(root: InstallRoot, name: string): string {
   if (!fs.exists(entry)) {
     return root.label + "/" + name + "/" + entry + " is missing, so a bare import of " + name + " will not resolve";
   }
+  if (expected.length > 0 && u.clean(entry) !== u.clean(expected)) {
+    return root.label + "/" + name + "/package.tdm points at " + entry + ", not " + expected;
+  }
   return "";
+}
+
+// The absolute entry a manifest in `dir` declares; "" when it cannot be read.
+fn declaredEntry(dir: string): string {
+  try {
+    const m = mf.load(dir);
+    return u.abs(m.entry, m.dir);
+  } catch (e) {
+    return "";
+  }
 }
 
 fn withModules(ctx: Ctx, run: string): string {
@@ -1046,7 +1084,7 @@ fn withModules(ctx: Ctx, run: string): string {
     const dep = mf.load(dir);
     if (run === "install") { installModule(root, dep); }
     if (run === "verify") {
-      const problem = badModule(root, dep.name);
+      const problem = badModule(root, dep.name, u.abs(dep.entry, dep.dir));
       if (problem.length > 0) { return problem; }
     }
     seen.push(dep.name);
@@ -1063,12 +1101,12 @@ fn withModules(ctx: Ctx, run: string): string {
       installModule(root, mf.load(dir));
     }
     if (run === "verify") {
-      const problem = badModule(root, p.name);
+      const problem = badModule(root, p.name, declaredEntry(dir));
       if (problem.length > 0) { return problem; }
     }
   }
   if (run === "verify" && !root.project) {
-    const problem = badModule(root, ctx.root.name);
+    const problem = badModule(root, ctx.root.name, u.abs(ctx.root.entry, ctx.root.dir));
     if (problem.length > 0) { return problem; }
   }
   return "";
@@ -1523,7 +1561,7 @@ fn doctorModules(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
   const problems: string[] = [];
   const seen: string[] = [];
   if (!root.project) {
-    const p = badModule(root, ctx.root.name);
+    const p = badModule(root, ctx.root.name, u.abs(ctx.root.entry, ctx.root.dir));
     if (p.length > 0) { problems.push(p); }
   }
   seen.push(ctx.root.name);
@@ -1532,7 +1570,7 @@ fn doctorModules(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
     for (const n of seen) { if (n === dep.name) { already = true; } }
     if (already) { continue; }
     seen.push(dep.name);
-    const p = badModule(root, dep.name);
+    const p = badModule(root, dep.name, u.abs(dep.entry, dep.dir));
     if (p.length > 0) { problems.push(p); }
   }
   for (const p of ctx.locked.packages) {
@@ -1540,7 +1578,7 @@ fn doctorModules(ctx: Ctx, deps: Manifest[], checks: doc.Check[]): void {
     for (const n of seen) { if (n === p.name) { already = true; } }
     if (already) { continue; }
     seen.push(p.name);
-    const problem = badModule(root, p.name);
+    const problem = badModule(root, p.name, declaredEntry(st.entryDir(p.sha256)));
     if (problem.length > 0) { problems.push(problem); }
   }
   if (problems.length > 0) {

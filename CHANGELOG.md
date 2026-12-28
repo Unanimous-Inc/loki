@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `loki verify`, `loki audit` and `loki doctor` fail when a locked package or
+  path dependency has no module shim, or a shim that points at any file other
+  than the entry the package declares; `loki install` rewrites a shim that
+  points elsewhere and leaves a correct one alone. `loki verify` now reads the
+  lock as it is and never rebuilds the link farm, so a missing or wrong shim is
+  reported instead of silently fixed first; a missing, stale or unsupported
+  `loki.lock` is refused by name instead of resolved.
 - `loki script` reads `loki.toon` alone: it needs no `loki.lock`, never
   resolves or writes one, and works without a compiler.
 - Unit fingerprints carry the selected Tandem version (`TANDEM`, `.tandem-version`

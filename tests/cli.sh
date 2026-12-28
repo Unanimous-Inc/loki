@@ -357,6 +357,39 @@ else
   bad "verify still refused after the entry returned" "$out"
 fi
 
+rm -rf .loki/lib/geometry
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '\.loki/lib/geometry is missing' \
+   && [ ! -d .loki/lib/geometry ]; then
+  ok "verify fails a locked dependency whose module shim is missing and leaves the farm alone"
+else
+  bad "verify gave status $status for a missing module shim" "$out; $(ls .loki/lib 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ]; then
+  ok "install restores a module shim that was missing"
+else
+  bad "verify still refused after install restored the shim" "$out"
+fi
+
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'points at .*src/main.tdm, not .*geometry/src/lib.tdm'; then
+  ok "verify fails a module shim that points somewhere else"
+else
+  bad "verify gave status $status for a shim pointing at another file" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ] && grep -q 'geometry/src/lib.tdm' .loki/lib/geometry/package.tdm; then
+  ok "install rewrites a module shim that pointed somewhere else"
+else
+  bad "install left the shim pointing elsewhere" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
+fi
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
@@ -1164,6 +1197,22 @@ else
   bad "verify of a fetched package gave status $status" "$out"
 fi
 
+rm -rf .loki/lib/hello
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '\.loki/lib/hello is missing'; then
+  ok "verify fails a locked registry package whose module shim is missing"
+else
+  bad "verify gave status $status for a missing registry shim" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ] && [ -f .loki/lib/hello/package.tdm ]; then
+  ok "install restores the registry package's module shim"
+else
+  bad "verify still refused after installing the shim" "$out"
+fi
+
 hello_store=$(store_of hello)
 printf '// tampered\n' >> "$hello_store/src/lib.tdm"
 out=$("$loki" verify 2>&1)
@@ -1414,6 +1463,19 @@ else
 fi
 cp loki.toon.before loki.toon
 rm -f loki.toon.before
+
+cp loki.toon loki.toon.before
+set_require hello,0.2.0
+out=$("$loki" verify 2>&1)
+status=$?
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is out of date' \
+   && printf '%s' "$out" | grep -q 'hello 0.2.0' && ! grep -q 'package "hello"' loki.lock; then
+  ok "verify reports a stale lock instead of resolving or writing it"
+else
+  bad "verify with a stale lock gave status $status" "$out"
+fi
 
 cp loki.toon loki.toon.before
 sed -i '/^catalog: /d' loki.toon
@@ -2232,6 +2294,28 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
   ok "doctor names an installed module whose entry is missing"
 else
   bad "doctor with a broken module gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q 'points at .*src/main.tdm, not .*geometry/src/lib.tdm'; then
+  ok "doctor names a module shim that points somewhere else"
+else
+  bad "doctor with a misdirected module gave status $status" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+
+rm -rf .loki/lib/geometry
+out=$("$loki" doctor 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL modules' \
+   && printf '%s' "$out" | grep -q '\.loki/lib/geometry is missing'; then
+  ok "doctor names a dependency with no module shim"
+else
+  bad "doctor with a missing module shim gave status $status" "$out"
 fi
 "$loki" install >/dev/null 2>&1
 
@@ -3112,6 +3196,24 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/l
   ok "audit names an installed module whose entry is missing"
 else
   bad "audit with a broken module gave status $status" "$out"
+fi
+(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+printf 'name = "toolpkg"\nentry = "%s/auditlinks/src/main.tdm"\n' "$work" > "$work/auditlinks/.loki/lib/toolpkg/package.tdm"
+out=$(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/lib/toolpkg/package.tdm points at .*auditlinks/src/main.tdm, not .*src/lib.tdm'; then
+  ok "audit names a module shim that points somewhere else"
+else
+  bad "audit with a misdirected module gave status $status" "$out"
+fi
+(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" install >/dev/null 2>&1)
+rm -rf "$work/auditlinks/.loki/lib/toolpkg"
+out=$(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/lib/toolpkg is missing'; then
+  ok "audit names a locked package with no module shim"
+else
+  bad "audit with a missing module shim gave status $status" "$out"
 fi
 rm -rf "$work/audit-store"
 
