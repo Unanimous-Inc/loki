@@ -303,9 +303,14 @@ refuse `--offline` by name: `update`, `upgrade`, `refresh`, `add`, `remove`,
 packages, and `publish --dry-run` work without the network.
 
 `verify` recomputes every locked tree digest from the shared store, checks that
-every installed package's entry is where a bare import will look for it, and
+every locked package and path dependency has a module shim in the link farm
+whose `entry` is the one its manifest declares and that the file is there, and
 says every path dependency is *not verified*, because a directory being edited
-is not a fact the lock can hold. It makes no network call.
+is not a fact the lock can hold. A missing shim, or one that points at another
+file, fails the run and names the package. It reads the lock as it is — a
+missing, stale or unsupported lock is refused and named, never resolved — and
+writes nothing: the link farm is left exactly as it stood. It makes no network
+call.
 
 ## Why a package is locked
 
@@ -451,11 +456,12 @@ first under the package's own name, any further one as `<package>-<file>` — an
 every name in `links` is symlinked to the first, so one binary answers to
 several names. `loki install` rewrites these links from the current manifests,
 so a changed `bin` or `links` list cannot leave an old name behind. `loki list`
-and `loki verify` print the entry so you can see what a bare import resolves
-to, and `verify` fails when an installed entry or link is missing or points
-somewhere else. `loki remove` takes the shim and every link back out, leaving
-no dangling name on `PATH`; the store entry stays because another project may
-be using it.
+prints each package's entry so you can see what a bare import resolves to, and
+`loki verify` fails when a module shim or a link is missing, when a shim points
+at a file other than the package's declared entry, or when that entry is gone;
+`loki audit` and `loki doctor` report the same shim findings. `loki remove`
+takes the shim and every link back out, leaving no dangling name on `PATH`; the
+store entry stays because another project may be using it.
 
 `loki clean` removes `build/` and `.loki/` — the project link farm with its bin
 links, app binaries and module shims — while leaving `loki.lock`, `loki.toon`
@@ -682,7 +688,8 @@ The checks are: `compiler` (the selected Tandem resolves and is supported),
 manifest loads), `deps` (every path dependency loads), `lock` (loki.lock exists,
 reads, and matches loki.toon and the catalog), `locked` (every locked package's
 store tree matches the lock), `links` (every declared binary has its link),
-`modules` (every installed module's entry exists), and `catalog` (the catalog
+`modules` (every locked package and path dependency has a module shim whose
+entry is the one its manifest declares, and the file is there), and `catalog` (the catalog
 named by the project, or the default, is reachable when the project has
 registry requirements or names a catalog; with `--offline` the check is
 reported as `skipped (--offline)` instead of fetching). A missing lock skips
@@ -725,8 +732,8 @@ It checks:
 - **reproducibility** — rolling requirements, path dependencies whose trees
   cannot be verified, locked packages whose own requirements roll, and a
   warning when the catalog URL is not https;
-- **installed links and modules** — every declared binary link and module shim
-  resolves;
+- **installed links and modules** — every declared binary link resolves, and
+  every module shim points at the package's declared entry, which is there;
 - **manifest form** — a warning when `loki.toon` is not canonical (`loki fmt`),
   or has comment lines that `loki fmt` will not rewrite.
 
