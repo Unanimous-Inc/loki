@@ -356,6 +356,41 @@ export async fn bench(ctx: Ctx): f64 {
   return code;
 }
 
+// Symlinks in `<prefix>/bin` that point into `apps/`, the names a global
+// install wrote.
+fn globalLinks(prefix: string): string[] {
+  const binDir = u.join(prefix, "bin");
+  const out: string[] = [];
+  if (!fs.exists(binDir)) { return out; }
+  const listing = fs.readdir(binDir, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    let existing = "";
+    try { existing = fs.readlink(u.join(binDir, name)); } catch (e) { existing = ""; }
+    if (existing.length > 0 && existing.indexOf("../apps/") === 0) { out.push(name); }
+  }
+  out.sort();
+  return out;
+}
+
+// Directories under `<prefix>/lib` that hold nothing but a `package.tdm`
+// shim: the module shims a global install writes.
+fn globalShims(prefix: string): string[] {
+  const libDir = u.join(prefix, "lib");
+  const out: string[] = [];
+  if (!fs.exists(libDir)) { return out; }
+  const listing = fs.readdir(libDir, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    if (listing.types[i] !== "dir") { continue; }
+    const name = listing.names[i];
+    let inner = "";
+    try { inner = fs.readdir(u.join(libDir, name), { withTypes: true }).names.join(","); } catch (e) { inner = ""; }
+    if (inner === "package.tdm") { out.push(name); }
+  }
+  out.sort();
+  return out;
+}
+
 export fn clean(ctx: Ctx): f64 {
   const base = u.join(ctx.root.dir, "build");
   const farm = farmDir(ctx.root);
