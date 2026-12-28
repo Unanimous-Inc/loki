@@ -345,6 +345,11 @@ const docLines = doctor.lines(docChecks);
 assert(docLines.length === 2 && docLines[0] === "ok   compiler  4.13.0" && docLines[1] === "FAIL store  1 corrupt entry", docLines[0] + " | " + docLines[1]);
 assert(doctor.summary(docChecks) === "doctor: 1 problem(s) in 2 check(s)");
 assert(doctor.summary([doctor.check("compiler", true, "4.13.0")]) === "doctor: 1 check(s) ok");
+const docSkip = doctor.skip("compiler", "no tandem on PATH");
+assert(docSkip.skipped && docSkip.ok && doctor.skipped([docSkip]) === 1 && doctor.failed([docSkip]) === 0, "a skipped check is not a failure");
+assert(doctor.lines([docSkip])[0] === "skip compiler  no tandem on PATH", doctor.lines([docSkip])[0]);
+assert(doctor.summary([doctor.check("store", true, "0 entries"), docSkip]) === "doctor: 1 check(s) ok, 1 skipped", doctor.summary([doctor.check("store", true, "0 entries"), docSkip]));
+assert(doctor.summary([doctor.check("store", false, "bad"), docSkip]) === "doctor: 1 problem(s), 1 skipped in 2 check(s)", doctor.summary([doctor.check("store", false, "bad"), docSkip]));
 assert(doctor.reason(new Error("boom")) === "boom");
 assert(doctor.reason("http: Connection refused\n  at load (x.tdm:1:1)") === "http: Connection refused");
 
@@ -667,4 +672,4 @@ assert(clean.globalMessage(globalAppsShims) === "Removed global app binaries and
 const globalNone = clean.globalPlan("/home/u/.loki", false, false, false);
 assert(clean.globalNothing(globalNone) && clean.globalMessage(globalNone) === "loki: nothing to clean", clean.globalMessage(globalNone));
 
-println("data: " + String(274) + " assertions ok");
+println("data: " + String(278) + " assertions ok");
