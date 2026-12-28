@@ -401,6 +401,16 @@ else
 fi
 "$loki" install >/dev/null 2>&1
 
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'src/main.tdm' .loki/lib/geometry/package.tdm; then
+  ok "list leaves an existing module shim exactly as it is"
+else
+  bad "list rewrote a module shim (status $status)" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
