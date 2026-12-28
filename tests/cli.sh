@@ -839,6 +839,37 @@ else
   bad "install --global after clean --global gave status $status" "$out; $(ls -la "$gprefix" "$gprefix/bin" 2>&1)"
 fi
 
+bareout="$work/bareout"
+mkdir -p "$bareout/build/dev" "$bareout/.loki/lib/x"
+out=$(cd "$bareout" && "$loki" clean 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build and .loki' \
+   && [ ! -d "$bareout/build" ] && [ ! -d "$bareout/.loki" ]; then
+  ok "clean outside a package removes the directory's build and .loki"
+else
+  bad "clean outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
+fi
+
+mkdir -p "$bareout/build/dev" "$bareout/build/release" "$bareout/.loki/lib/x"
+out=$(cd "$bareout" && "$loki" clean --profile dev 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'Removed build/dev' \
+   && [ ! -d "$bareout/build/dev" ] && [ -d "$bareout/build/release" ] \
+   && [ -d "$bareout/.loki" ]; then
+  ok "clean --profile outside a package removes only that profile"
+else
+  bad "clean --profile outside a package gave status $status" "$out; $(ls -la "$bareout" 2>&1)"
+fi
+
+out=$(cd "$bareout" && "$loki" clean --target tests 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'no package.tdm' \
+   && [ -d "$bareout/.loki" ]; then
+  ok "clean --target outside a package names the missing package and removes nothing"
+else
+  bad "clean --target outside a package gave status $status" "$out"
+fi
+
 # ------------------------------------------------ commands that never compile
 
 mkdir -p "$work/nocc/src"
@@ -2153,8 +2184,10 @@ fi
 
 out=$(TANDEM=/nonexistent/tandem "$loki" doctor 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL compiler'; then
-  ok "doctor names a compiler that cannot be run"
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^skip compiler' \
+   && printf '%s' "$out" | grep -q 'build commands need a supported Tandem' \
+   && printf '%s' "$out" | grep -q '^ok   store'; then
+  ok "doctor skips a compiler that cannot be run without failing the run"
 else
   bad "doctor with a broken compiler gave status $status" "$out"
 fi

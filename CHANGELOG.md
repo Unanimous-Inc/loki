@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `loki doctor` reports a missing or unsupported Tandem as `skip compiler` and
+  still exits 0 when every other check passes, because none of the other checks
+  needs a compiler; the summary counts skipped checks.
+- `loki clean` works outside a package, removing the current directory's
+  `build/` and `.loki/`; `loki clean --target` still needs a package to look
+  the target up.
 - `loki clean`, `loki install`, `loki publish`, `loki refresh`, `loki add`,
   `loki remove`, `loki list`, `loki verify` and `loki script` no longer resolve
   the compiler first, so a missing or unsupported Tandem does not block a

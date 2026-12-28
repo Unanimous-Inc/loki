@@ -408,18 +408,19 @@ export fn clean(opts: Options): f64 {
     u.eline("     " + cl.globalMessage(g));
     return 0;
   }
-  const root = mf.load(opts.dir);
-  const base = u.join(root.dir, "build");
-  const farm = farmDir(root);
+  const dir = u.clean(opts.dir);
+  const base = u.join(dir, "build");
+  const farm = u.join(dir, ".loki");
   if (opts.target.length > 0) {
+    const root = mf.load(dir);
     mf.findTarget(root, opts.target);
-    const dir = u.join(u.join(u.join(base, opts.profile), root.name), opts.target);
-    const p = cl.targetPlan(opts.profile, root.name, opts.target, fs.exists(dir));
+    const targetDir = u.join(u.join(u.join(base, opts.profile), root.name), opts.target);
+    const p = cl.targetPlan(opts.profile, root.name, opts.target, fs.exists(targetDir));
     if (cl.nothing(p)) {
       u.eline(cl.message(p));
       return 0;
     }
-    fs.rm(dir, { recursive: true, force: true });
+    fs.rm(targetDir, { recursive: true, force: true });
     u.eline("     " + cl.message(p));
     return 0;
   }
@@ -1635,7 +1636,7 @@ export async fn doctor(opts: Options): f64 {
     toolchain.requireSupported(picked.version);
     checks.push(doc.check("compiler", true, picked.version + " (" + picked.source + ") at " + picked.bin));
   } catch (e) {
-    checks.push(doc.check("compiler", false, doc.reason(e)));
+    checks.push(doc.skip("compiler", doc.reason(e) + "; build commands need a supported Tandem"));
   }
 
   try {

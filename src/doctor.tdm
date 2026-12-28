@@ -5,10 +5,17 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  skipped: boolean;
 }
 
 export fn check(name: string, ok: boolean, detail: string): Check {
-  return { name: name, ok: ok, detail: detail };
+  return { name: name, ok: ok, detail: detail, skipped: false };
+}
+
+// A check that could not run: reported so the reader sees it, but it neither
+// passes nor fails the run.
+export fn skip(name: string, detail: string): Check {
+  return { name: name, ok: true, detail: detail, skipped: true };
 }
 
 export fn failed(checks: Check[]): f64 {
@@ -19,10 +26,19 @@ export fn failed(checks: Check[]): f64 {
   return n;
 }
 
+export fn skipped(checks: Check[]): f64 {
+  let n = 0;
+  for (const c of checks) {
+    if (c.skipped) { n = n + 1; }
+  }
+  return n;
+}
+
 export fn lines(checks: Check[]): string[] {
   const out: string[] = [];
   for (const c of checks) {
-    const tag = c.ok ? "ok  " : "FAIL";
+    let tag = "FAIL";
+    if (c.skipped) { tag = "skip"; } else if (c.ok) { tag = "ok  "; }
     out.push(tag + " " + c.name + "  " + c.detail);
   }
   return out;
@@ -30,8 +46,15 @@ export fn lines(checks: Check[]): string[] {
 
 export fn summary(checks: Check[]): string {
   const bad = failed(checks);
+  const sk = skipped(checks);
   if (bad === 0) {
+    if (sk > 0) {
+      return "doctor: " + String(checks.length - sk) + " check(s) ok, " + String(sk) + " skipped";
+    }
     return "doctor: " + String(checks.length) + " check(s) ok";
+  }
+  if (sk > 0) {
+    return "doctor: " + String(bad) + " problem(s), " + String(sk) + " skipped in " + String(checks.length) + " check(s)";
   }
   return "doctor: " + String(bad) + " problem(s) in " + String(checks.length) + " check(s)";
 }
