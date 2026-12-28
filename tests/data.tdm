@@ -20,6 +20,7 @@ import * as tc from "../src/toolchain.tdm";
 import * as offline from "../src/offline.tdm";
 import * as script from "../src/script.tdm";
 import * as clean from "../src/clean.tdm";
+import * as graph from "../src/graph.tdm";
 
 fn parseErr(text: string): string {
   try {
@@ -639,6 +640,11 @@ assert(plain.length === 2 && plain[0] === "-c" && plain[1] === "echo hi", "no ar
 const withArgs = script.argv("echo \"$@\"", ["a", "b"]);
 assert(withArgs.length === 5 && withArgs[0] === "-c" && withArgs[1] === "echo \"$@\"" && withArgs[2] === "loki-script" && withArgs[3] === "a" && withArgs[4] === "b", "args become positional parameters");
 
+// --- graph ----------------------------------------------------------------
+
+const gopts = graph.options("dev", "tests", false, "4.13.0");
+assert(gopts.profile === "dev" && gopts.target === "tests" && !gopts.check && gopts.compiler === "4.13.0", "plan options carry the selected compiler version");
+
 // --- clean ----------------------------------------------------------------
 
 const cleanBoth = clean.plan("", false, true, true);
@@ -672,4 +678,4 @@ assert(clean.globalMessage(globalAppsShims) === "Removed global app binaries and
 const globalNone = clean.globalPlan("/home/u/.loki", false, false, false);
 assert(clean.globalNothing(globalNone) && clean.globalMessage(globalNone) === "loki: nothing to clean", clean.globalMessage(globalNone));
 
-println("data: " + String(278) + " assertions ok");
+println("data: " + String(279) + " assertions ok");
