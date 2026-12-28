@@ -51,14 +51,15 @@ export fn pkgOf(m: Manifest, deps: string[], contribution: string): Pkg {
   return { m: m, deps: deps, contribution: contribution };
 }
 
-export fn options(profile: string, target: string, check: boolean): PlanOptions {
-  return { profile: profile, target: target, check: check };
+export fn options(profile: string, target: string, check: boolean, compiler: string): PlanOptions {
+  return { profile: profile, target: target, check: check, compiler: compiler };
 }
 
 export interface PlanOptions {
   profile: string;
   target: string;     // "" for all
   check: boolean;     // turn executables into typechecks
+  compiler: string;   // the selected Tandem's version, part of every fingerprint
 }
 
 fn unitKey(pkg: string, target: string, rel: string): string {
