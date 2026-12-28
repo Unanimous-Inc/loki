@@ -140,7 +140,8 @@ export fn candidates(rootDir: string, entries: Entry[], refs: string[], keepMs: 
     if (keepMs > 0 && modified > 0) {
       if (nowMs - modified < keepMs) { kept = true; }
     }
-    out.push({ entry: e, modifiedMs: modified, kept: kept });
+    const c: Candidate = { entry: e, modifiedMs: modified, kept: kept };
+    out.push(c);
   }
   return out;
 }
