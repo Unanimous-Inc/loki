@@ -253,7 +253,7 @@ async fn main(): f64 {
     if (opts.offline) { throw new Error(offline.network("remove", "resolve dependencies")); }
     return cmd.remove(cmd.ctxLoose(opts), opts.words[0]);
   }
-  if (command === "list") { return cmd.list(cmd.ctxFor(opts)); }
+  if (command === "list") { return cmd.list(cmd.ctxAsIs(opts)); }
   if (command === "verify") { return cmd.verify(cmd.ctxAsIs(opts)); }
   if (command === "script") {
     return cmd.script(opts, opts.words.length === 0 ? "" : opts.words[0]);
