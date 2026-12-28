@@ -1197,6 +1197,22 @@ else
   bad "verify of a fetched package gave status $status" "$out"
 fi
 
+rm -rf .loki/lib/hello
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '\.loki/lib/hello is missing'; then
+  ok "verify fails a locked registry package whose module shim is missing"
+else
+  bad "verify gave status $status for a missing registry shim" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ] && [ -f .loki/lib/hello/package.tdm ]; then
+  ok "install restores the registry package's module shim"
+else
+  bad "verify still refused after installing the shim" "$out"
+fi
+
 hello_store=$(store_of hello)
 printf '// tampered\n' >> "$hello_store/src/lib.tdm"
 out=$("$loki" verify 2>&1)
