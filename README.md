@@ -15,7 +15,7 @@ loki run              # build a binary target and run it
 loki test             # build and run every test target
 loki bench            # build and run every benchmark target
 loki check            # typecheck everything, link nothing
-loki clean            # remove build/ and .loki/ (--profile/--target keep .loki/)
+loki clean            # remove build/ and .loki/ (--profile/--target keep .loki/; --global cleans $LOKI_PREFIX)
 loki init [name]      # scaffold a package here or in <name> (--lib for a library)
 loki script <name> [args...]  # run a named script from loki.toon
 loki publish <version>  # build the tarball, hash it, open the catalog pull request
@@ -459,8 +459,12 @@ links, app binaries and module shims — while leaving `loki.lock`, `loki.toon`
 and the shared store untouched. `loki clean --profile <name>` removes only
 `build/<name>` and leaves `.loki/` alone; `loki clean --target <name>` removes
 only `build/<profile>/<package>/<name>` for that target, leaves the rest of
-`build/` and `.loki/` alone, and refuses an unknown target by name. `loki build`
-recreates the module shims it needs, and `loki install` restores the links.
+`build/` and `.loki/` alone, and refuses an unknown target by name. `loki clean
+--global` removes the global link farm under `$LOKI_PREFIX` (default `~/.loki`)
+— the bin links that point into `apps/`, `apps/` itself and the module shims
+under `lib/` — leaving the project's `build/` and `.loki/` and any other files
+in the prefix alone. `loki build` recreates the module shims it needs, and
+`loki install` restores the links.
 
 ```
 $ loki store
