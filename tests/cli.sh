@@ -2153,8 +2153,10 @@ fi
 
 out=$(TANDEM=/nonexistent/tandem "$loki" doctor 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL compiler'; then
-  ok "doctor names a compiler that cannot be run"
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q '^skip compiler' \
+   && printf '%s' "$out" | grep -q 'build commands need a supported Tandem' \
+   && printf '%s' "$out" | grep -q '^ok   store'; then
+  ok "doctor skips a compiler that cannot be run without failing the run"
 else
   bad "doctor with a broken compiler gave status $status" "$out"
 fi
