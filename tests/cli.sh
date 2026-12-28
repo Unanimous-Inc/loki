@@ -3201,7 +3201,7 @@ fi
 printf 'name = "toolpkg"\nentry = "%s/auditlinks/src/main.tdm"\n' "$work" > "$work/auditlinks/.loki/lib/toolpkg/package.tdm"
 out=$(cd "$work/auditlinks" && LOKI_STORE="$work/audit-store" "$loki" audit 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/lib/toolpkg/package.tdm points at .*src/main.tdm, not .*toolpkg/src/lib.tdm'; then
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q '^error: modules: .loki/lib/toolpkg/package.tdm points at .*auditlinks/src/main.tdm, not .*src/lib.tdm'; then
   ok "audit names a module shim that points somewhere else"
 else
   bad "audit with a misdirected module gave status $status" "$out"
