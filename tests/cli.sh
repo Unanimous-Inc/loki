@@ -374,6 +374,22 @@ else
   bad "verify still refused after install restored the shim" "$out"
 fi
 
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'points at .*src/main.tdm, not .*geometry/src/lib.tdm'; then
+  ok "verify fails a module shim that points somewhere else"
+else
+  bad "verify gave status $status for a shim pointing at another file" "$out"
+fi
+"$loki" install >/dev/null 2>&1
+out=$("$loki" verify 2>&1)
+if [ "$?" -eq 0 ] && grep -q 'geometry/src/lib.tdm' .loki/lib/geometry/package.tdm; then
+  ok "install rewrites a module shim that pointed somewhere else"
+else
+  bad "install left the shim pointing elsewhere" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
+fi
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
