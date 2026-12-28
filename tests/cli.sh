@@ -390,6 +390,42 @@ else
   bad "install left the shim pointing elsewhere" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
 fi
 
+rm -rf .loki
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'geometry path ../geometry  entry src/lib.tdm' \
+   && [ ! -d .loki ]; then
+  ok "list reads the lock without writing the link farm"
+else
+  bad "list with no link farm gave status $status" "$out; $(ls .loki 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+
+printf 'name = "geometry"\nentry = "%s/src/main.tdm"\n' "$PWD" > .loki/lib/geometry/package.tdm
+out=$("$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'src/main.tdm' .loki/lib/geometry/package.tdm; then
+  ok "list leaves an existing module shim exactly as it is"
+else
+  bad "list rewrote a module shim (status $status)" "$out; $(cat .loki/lib/geometry/package.tdm 2>&1)"
+fi
+"$loki" install >/dev/null 2>&1
+
+out=$("$loki" list --profile nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no profile named 'nope'"; then
+  ok "list refuses a profile loki.toon does not name"
+else
+  bad "list with an unknown profile gave status $status" "$out"
+fi
+out=$("$loki" list --target nope 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "no target named 'nope'"; then
+  ok "list refuses a target loki.toon does not name"
+else
+  bad "list with an unknown target gave status $status" "$out"
+fi
+
 # A global install is experimental and happens only when it is asked for by name.
 out=$(LOKI_PREFIX="$LOKI_PREFIX" "$loki" install --use-experimental-global-install 2>&1)
 status=$?
@@ -1478,8 +1514,21 @@ else
 fi
 
 cp loki.toon loki.toon.before
+set_require hello,0.2.0
+out=$("$loki" list 2>&1)
+status=$?
+cp loki.toon.before loki.toon
+rm -f loki.toon.before
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is out of date' \
+   && ! grep -q 'package "hello"' loki.lock; then
+  ok "list refuses a stale lock instead of resolving or writing it"
+else
+  bad "list with a stale lock gave status $status" "$out"
+fi
+
+cp loki.toon loki.toon.before
 sed -i '/^catalog: /d' loki.toon
-"$loki" list >/dev/null 2>&1
+"$loki" install >/dev/null 2>&1
 out=$("$loki" install --locked 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && grep -q 'catalog = "https://raw.githubusercontent.com/Unanimous-Inc/packages/main/index.tdm"' loki.lock; then
@@ -1501,6 +1550,14 @@ if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing'; t
   ok "install --locked with no lock names the missing file"
 else
   bad "install --locked with no lock gave status $status" "$out"
+fi
+out=$(cd "$work/nolock" && "$loki" list 2>&1)
+status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'loki.lock is missing; run `loki install`' \
+   && [ ! -f "$work/nolock/loki.lock" ]; then
+  ok "list with no lock names the missing file and writes none"
+else
+  bad "list with no lock gave status $status" "$out"
 fi
 
 mkdir -p "$work/lockver/src"
