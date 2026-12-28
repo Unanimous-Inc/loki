@@ -862,6 +862,14 @@ else
   bad "list with no compiler gave status $status" "$out"
 fi
 
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" verify 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  ok "verify does not need a compiler"
+else
+  bad "verify with no compiler gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
