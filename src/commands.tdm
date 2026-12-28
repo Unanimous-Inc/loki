@@ -1679,15 +1679,16 @@ export async fn doctor(opts: Options): f64 {
   return 0;
 }
 
-export fn script(ctx: Ctx, name: string): f64 {
-  if (ctx.root.scripts.length === 0) {
-    throw new Error(ctx.root.name + " defines no scripts");
+export fn script(opts: Options, name: string): f64 {
+  const root = mf.load(opts.dir);
+  if (root.scripts.length === 0) {
+    throw new Error(root.name + " defines no scripts");
   }
   if (name.length === 0) {
-    for (const s of ctx.root.scripts) { u.line(s.name + " = " + s.run); }
+    for (const s of root.scripts) { u.line(s.name + " = " + s.run); }
     return 0;
   }
-  const chosen = mf.scriptNamed(ctx.root, name);
-  const args = sc.argv(chosen.run, sc.extraArgs(ctx.opts.words, ctx.opts.rest));
-  return u.attached("sh", args, ctx.root.dir);
+  const chosen = mf.scriptNamed(root, name);
+  const args = sc.argv(chosen.run, sc.extraArgs(opts.words, opts.rest));
+  return u.attached("sh", args, root.dir);
 }
