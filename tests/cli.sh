@@ -870,6 +870,14 @@ else
   bad "verify with no compiler gave status $status" "$out"
 fi
 
+out=$(cd "$work/nocc" && TANDEM=/nonexistent/tandem "$loki" script hi 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'hi from nocc'; then
+  ok "script does not need a compiler"
+else
+  bad "script with no compiler gave status $status" "$out"
+fi
+
 # ------------------------------------------------------- the registry: add/install
 
 mkrepo() {
