@@ -209,6 +209,18 @@ export fn capture(cmd: string, args: string[], cwd: string): Out {
   return captureTimeout(cmd, args, cwd, 0);
 }
 
+export fn captureEnv(cmd: string, args: string[], cwd: string, env: any): Out {
+  const r = os.spawnSync(cmd, args, { cwd: cwd, timeout: 0, env: env });
+  const out: Out = {
+    code: r.status === null ? 1 : r.status,
+    out: r.stdout === null ? "" : r.stdout,
+    err: r.stderr === null ? "" : r.stderr,
+    started: r.error === null || r.error === undefined,
+    timedOut: r.timedOut === true,
+  };
+  return out;
+}
+
 export fn isSha256(s: string): boolean {
   if (s.length !== 64) { return false; }
   for (let i = 0; i < s.length; i++) {
