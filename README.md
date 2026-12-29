@@ -9,6 +9,25 @@ A tandem project has a `package.tdm` beside its sources for metadata and a
 both, consumes `loki.lock` for the dependency graph, and turns the project into
 units of work with one content fingerprint each.
 
+## Docs
+
+The full manual is in [docs/](docs/README.md):
+
+- [install](docs/install.md)
+- [quick start](docs/quick-start.md)
+- [package.tdm](docs/package-tdm.md)
+- [loki.toon](docs/loki-toon.md)
+- [loki.lock](docs/loki-lock.md)
+- [command reference](docs/commands.md)
+- [catalog](docs/catalog.md)
+- [store](docs/store.md)
+- [audit](docs/audit.md)
+- [lint](docs/lint.md)
+- [fmt](docs/fmt.md)
+- [doctor](docs/doctor.md)
+- [tandem](docs/tandem.md)
+- [troubleshooting](docs/troubleshooting.md)
+
 ```
 loki build            # every target, or one with --target
 loki run              # build a binary target and run it
