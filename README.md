@@ -763,8 +763,8 @@ with the Tandem releases it supports). Before answering any command except
 loki: this loki (build bb53d874c164) is out of date: the latest release is build 7e1c9a0f… . Loki is rolling, so no other command runs until you run `loki update`.
 ```
 
-`loki update` downloads `loki-<target>.tar.gz` and `SHA256SUMS` from the latest
-release, refuses a checksum mismatch or a malformed digest before writing
+`loki update` downloads `loki-<version>-<target>.tar.gz` and `SHA256SUMS` from the
+latest release, refuses a checksum mismatch or a malformed digest before writing
 anything, refuses an archive holding a symlink, hardlink or device node or a
 path outside its directory, unpacks to a staging directory beside the running
 binary, runs `loki --version` on the staged binary, and `rename`s it over itself

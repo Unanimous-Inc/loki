@@ -194,7 +194,7 @@ async fn main(): f64 {
 
   if (command === "update" || command === "upgrade") {
     if (opts.offline) { throw new Error(offline.updateRefused(command)); }
-    return update.run(BUILD, opts.force, opts.words);
+    return update.run(BUILD, VERSION, opts.force, opts.words);
   }
 
   // Rolling: an outdated binary answers no command but `update`. An offline

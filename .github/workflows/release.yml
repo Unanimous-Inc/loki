@@ -10,7 +10,9 @@ name: Release (rolling)
 #
 # The binary is stamped with the commit it was built from (Makefile writes
 # src/stamp.tdm); build.txt in the release carries the same commit and is what
-# every loki invocation compares itself against.
+# every loki invocation compares itself against. The archives carry the
+# package version in their names (loki-<version>-<os>-<arch>.tar.gz), and
+# VERSION names it in the release so the installer can pick the right archive.
 
 on:
   push:
@@ -26,21 +28,27 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
+    name: Build and test (Linux x86_64)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       build: ${{ steps.stamp.outputs.build }}
+      version: ${{ steps.stamp.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: The build id is this commit
+      - name: The build id is this commit and the version is package.tdm's
         id: stamp
         run: |
           set -euo pipefail
-          echo "build=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          version=$(sed -n 's/^const VERSION = "\([^"]*\)";$/\1/p' src/main.tdm | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::could not read VERSION from src/main.tdm"
+            exit 1
+          fi
+          printf 'version=%s\nbuild=%s\n' "$version" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install clang
         run: |
@@ -86,51 +94,143 @@ jobs:
       - name: Package and checksums
         env:
           BUILD: ${{ steps.stamp.outputs.build }}
+          VERSION: ${{ steps.stamp.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist/package
           install -m 0755 bin/loki dist/package/loki
-          tar -czf dist/loki-linux-x86_64.tar.gz -C dist/package loki
-          tar -tzf dist/loki-linux-x86_64.tar.gz
+          asset="loki-${VERSION}-linux-x86_64.tar.gz"
+          tar -czf "dist/$asset" -C dist/package loki
+          tar -tzf "dist/$asset"
           work=$(mktemp -d)
-          tar -xzf dist/loki-linux-x86_64.tar.gz -C "$work"
+          tar -xzf "dist/$asset" -C "$work"
           out=$("$work/loki" --version)
           case "$out" in
             *"(build $BUILD)"*) echo "packaged loki answers: $out" ;;
             *) echo "::error::packaged loki answered '$out', expected build $BUILD"; exit 1 ;;
           esac
           printf '%s\n' "$BUILD" > dist/build.txt
-          (cd dist && sha256sum loki-linux-x86_64.tar.gz > SHA256SUMS)
+          printf '%s\n' "$VERSION" > dist/VERSION
+          (cd dist && sha256sum "$asset" > SHA256SUMS)
           (cd dist && sha256sum --check --strict SHA256SUMS)
           cat dist/SHA256SUMS
           cat dist/build.txt
+          cat dist/VERSION
 
       - uses: actions/upload-artifact@v4
         with:
-          name: release-assets
+          name: release-linux
           path: |
-            dist/loki-linux-x86_64.tar.gz
-            dist/SHA256SUMS
+            dist/loki-*-linux-x86_64.tar.gz
             dist/build.txt
+            dist/VERSION
+          if-no-files-found: error
+
+  # Both macOS archives are built natively: an x86_64 Tandem compiler on the
+  # Intel runner and an arm64 one on Apple silicon. The arch is recorded in
+  # the filename, so the release carries one tarball per Mac.
+  macos:
+    name: Build (macOS ${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: The compiler loki is written in
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/Unanimous-Inc/tandem "$RUNNER_TEMP/tandem"
+          make -C "$RUNNER_TEMP/tandem" -j2
+          "$RUNNER_TEMP/tandem/bin/tandem" --version
+          echo "TANDEM=$RUNNER_TEMP/tandem/bin/tandem" >> "$GITHUB_ENV"
+
+      - name: Build loki
+        run: make
+
+      - name: Package and check the archive
+        env:
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          set -euo pipefail
+          out=$(./bin/loki --version)
+          echo "$out"
+          case "$out" in
+            *"(build $BUILD)"*) ;;
+            *) echo "::error::loki --version did not name build $BUILD"; exit 1 ;;
+          esac
+          mkdir -p dist/package
+          install -m 0755 bin/loki dist/package/loki
+          asset="loki-${VERSION}-macos-${ARCH}.tar.gz"
+          tar -czf "dist/$asset" -C dist/package loki
+          tar -tzf "dist/$asset"
+          work=$(mktemp -d)
+          tar -xzf "dist/$asset" -C "$work"
+          frozen=$("$work/loki" --version)
+          echo "packaged loki answers: $frozen"
+          case "$frozen" in
+            *"(build $BUILD)"*) ;;
+            *) echo "::error::packaged loki answered '$frozen', expected build $BUILD"; exit 1 ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/loki-*-macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   publish:
     name: Replace the rolling release
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
-          name: release-assets
           path: dist
+          merge-multiple: true
+
+      - name: Checksums cover every archive
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -l ./*.tar.gz
+          sha256sum ./*.tar.gz > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+
+      - name: The installers travel with the release
+        run: |
+          set -euo pipefail
+          install -m 755 install.sh dist/install.sh
+          install -m 755 packaging/macos/install-macos.command dist/install-macos.command
+          dist/install.sh --help >/dev/null
+          head -1 dist/install-macos.command
 
       - name: Publish `latest`
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BUILD: ${{ needs.build.outputs.build }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           notes=$(cat <<NOTES
@@ -140,18 +240,28 @@ jobs:
           old release is kept. An old loki binary refuses every command except
           \`loki update\`, which replaces it with this build.
 
-          \`loki-linux-x86_64.tar.gz\` holds the \`loki\` binary; \`SHA256SUMS\` covers
-          it and \`build.txt\` names the commit. This build supports tandem >= 4.12.0.
+          One installer for every machine:
+
+              curl -fsSL https://loki.artificialx.dev/install.sh | sh
+
+          \`loki-${VERSION}-linux-x86_64.tar.gz\` holds the Linux \`loki\` binary,
+          \`loki-${VERSION}-macos-arm64.tar.gz\` and
+          \`loki-${VERSION}-macos-x86_64.tar.gz\` hold the macOS builds.
+          \`SHA256SUMS\` covers all three, \`VERSION\` is \`${VERSION}\`, and
+          \`build.txt\` names the commit. \`install.sh\` is the one installer and
+          \`install-macos.command\` is its double-click wrapper. This build
+          supports tandem >= 4.12.0.
           NOTES
           )
+          assets="dist/loki-${VERSION}-linux-x86_64.tar.gz dist/loki-${VERSION}-macos-arm64.tar.gz dist/loki-${VERSION}-macos-x86_64.tar.gz dist/SHA256SUMS dist/build.txt dist/VERSION dist/install.sh dist/install-macos.command"
           if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt --clobber
+            gh release upload latest $assets --clobber
             gh release edit latest --title "loki (rolling)" --notes "$notes" --latest
           else
             gh release create latest \
               --title "loki (rolling)" \
               --notes "$notes" \
               --latest \
-              dist/loki-linux-x86_64.tar.gz dist/SHA256SUMS dist/build.txt
+              $assets
           fi
           gh release view latest
