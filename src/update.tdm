@@ -56,8 +56,8 @@ fn target(): string {
     + ": loki ships Linux x86-64, macOS arm64 and macOS x86-64");
 }
 
-fn archiveName(): string {
-  return "loki-" + target() + ".tar.gz";
+fn archiveName(version: string): string {
+  return "loki-" + version + "-" + target() + ".tar.gz";
 }
 
 fn getText(url: string, what: string): string {
@@ -101,9 +101,9 @@ fn hashFor(sums: string, asset: string): string {
   return "";
 }
 
-export fn run(build: string, force: boolean, words: string[]): f64 {
+export fn run(build: string, version: string, force: boolean, words: string[]): f64 {
   const base = site();
-  const name = archiveName();
+  const name = archiveName(version);
 
   let targetBuild = "";
   if (words.length > 0) {

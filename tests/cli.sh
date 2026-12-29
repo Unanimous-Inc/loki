@@ -3787,6 +3787,8 @@ case "$(uname -s)/$(uname -m)" in
   *) utarget=unknown ;;
 esac
 
+uversion=$("$loki" --version | sed -n "s/^loki \([0-9][^ ]*\) .*/\1/p")
+
 printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
 out=$("$loki" list 2>&1)
 status=$?
@@ -3812,8 +3814,8 @@ fi
 cp "$loki" "$work/loki-copy"
 mkdir -p "$work/rolling/package"
 cp "$loki" "$work/rolling/package/loki"
-( cd "$work/rolling" && tar -czf "loki-$utarget.tar.gz" -C package loki )
-( cd "$work/rolling" && printf '%064d  loki-%s.tar.gz\n' 0 "$utarget" > SHA256SUMS )
+( cd "$work/rolling" && tar -czf "loki-$uversion-$utarget.tar.gz" -C package loki )
+( cd "$work/rolling" && printf '0000000000000000000000000000000000000000000000000000000000000000  loki-%s-%s.tar.gz\n' "$uversion" "$utarget" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && cmp -s "$work/loki-copy" "$loki"; then
@@ -3822,7 +3824,7 @@ else
   bad "checksum mismatch on update gave status $status" "$out"
 fi
 
-( cd "$work/rolling" && printf 'abc  loki-%s.tar.gz\n' "$utarget" > SHA256SUMS )
+( cd "$work/rolling" && printf 'abc  loki-%s-%s.tar.gz\n' "$uversion" "$utarget" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && cmp -s "$work/loki-copy" "$loki"; then
@@ -3831,7 +3833,7 @@ else
   bad "malformed SHA256SUMS on update gave status $status" "$out"
 fi
 
-( cd "$work/rolling" && ln -sf /etc/passwd package/leak && tar -czf "loki-$utarget.tar.gz" -C package loki leak && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+( cd "$work/rolling" && ln -sf /etc/passwd package/leak && tar -czf "loki-$uversion-$utarget.tar.gz" -C package loki leak && sha256sum "loki-$uversion-$utarget.tar.gz" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'not a regular file or directory' && cmp -s "$work/loki-copy" "$loki"; then
@@ -3840,7 +3842,7 @@ else
   bad "symlink archive on update gave status $status" "$out"
 fi
 rm -f "$work/rolling/package/leak"
-( cd "$work/rolling" && tar -czf "loki-$utarget.tar.gz" -C package loki && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+( cd "$work/rolling" && tar -czf "loki-$uversion-$utarget.tar.gz" -C package loki && sha256sum "loki-$uversion-$utarget.tar.gz" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-copy" update 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-copy" "$loki"; then
@@ -3869,7 +3871,7 @@ fi
 
 cp "$loki" "$work/loki-upgrade"
 printf '0000000000000000000000000000000000000000\n' > "$work/rolling/build.txt"
-( cd "$work/rolling" && printf 'abc  loki-%s.tar.gz\n' "$utarget" > SHA256SUMS )
+( cd "$work/rolling" && printf 'abc  loki-%s-%s.tar.gz\n' "$uversion" "$utarget" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'malformed sha256' && cmp -s "$work/loki-upgrade" "$loki"; then
@@ -3878,7 +3880,7 @@ else
   bad "malformed SHA256SUMS on upgrade gave status $status" "$out"
 fi
 
-( cd "$work/rolling" && printf '%064d  loki-%s.tar.gz\n' 0 "$utarget" > SHA256SUMS )
+( cd "$work/rolling" && printf '0000000000000000000000000000000000000000000000000000000000000000  loki-%s-%s.tar.gz\n' "$uversion" "$utarget" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
 status=$?
 if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q 'checksum mismatch' && cmp -s "$work/loki-upgrade" "$loki"; then
@@ -3887,7 +3889,7 @@ else
   bad "checksum mismatch on upgrade gave status $status" "$out"
 fi
 
-( cd "$work/rolling" && sha256sum "loki-$utarget.tar.gz" > SHA256SUMS )
+( cd "$work/rolling" && sha256sum "loki-$uversion-$utarget.tar.gz" > SHA256SUMS )
 out=$(LOKI_UPDATE_SITE="$LOKI_UPDATE_SITE" "$work/loki-upgrade" upgrade 2>&1)
 status=$?
 if [ "$status" -eq 0 ] && printf '%s' "$out" | grep -q 'updated loki' && cmp -s "$work/loki-upgrade" "$loki"; then
