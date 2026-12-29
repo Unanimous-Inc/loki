@@ -2,7 +2,7 @@
 // has to pass it on.
 
 import { Manifest, Target, Req } from "./manifest.tdm";
-import { Lock } from "./lock.tdm";
+import { Lock, Locked } from "./lock.tdm";
 import { Graph, Unit } from "./graph.tdm";
 import { Outcome, UnitResult, BuildCtx } from "./build.tdm";
 import * as mf from "./manifest.tdm";
@@ -905,15 +905,149 @@ fn putLink(prefix: string, pkg: string, name: string, target: string): void {
   fs.symlink(relative, path);
 }
 
-export fn installOne(prefix: string, pkg: string, dir: string, bins: string[], links: string[]): void {
+fn noEntry(): Locked {
+  return lock.locked("", "", "", "", "", []);
+}
+
+fn copyTree(src: string, dst: string): void {
+  fs.mkdir(dst, { recursive: true });
+  const listing = fs.readdir(src, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    const from = u.join(src, name);
+    const to = u.join(dst, name);
+    if (listing.types[i] === "dir") { copyTree(from, to); continue; }
+    if (listing.types[i] === "file") { fs.cp(from, to); continue; }
+    if (fs.stat(from).isDirectory) { copyTree(from, to); }
+    else { fs.cp(from, to); }
+  }
+}
+
+fn packageWorkDir(prefix: string, p: Locked): string {
+  return u.join(prefix, "build/" + p.name + "-" + p.version + "-" + p.sha256.slice(0, 12));
+}
+
+fn dependencyLock(locked: Lock, p: Locked): Lock {
+  const out = lock.empty(locked.catalog);
+  const queue: string[] = [];
+  for (const r of p.requires) { queue.push(r.name); }
+  let pos = 0;
+  while (pos < queue.length) {
+    const name = queue[pos];
+    pos = pos + 1;
+    if (lock.has(out, name)) { continue; }
+    if (!lock.has(locked, name)) {
+      throw new Error("cannot install " + p.name + ": it requires " + name + ", which is not in loki.lock");
+    }
+    const item = lock.find(locked, name);
+    out.packages.push(item);
+    for (const r of item.requires) { queue.push(r.name); }
+  }
+  return out;
+}
+
+fn buildEnv(prefix: string): any {
+  const env: any = os.environ();
+  env["LOKI_PREFIX"] = prefix;
+  return env;
+}
+
+fn runUnitsSync(units: Unit[], compiler: string, prefix: string): void {
+  const pending: Unit[] = [];
+  for (const unit of units) { pending.push(unit); }
+  const done = new u.Table();
+  while (pending.length > 0) {
+    let picked = -1;
+    for (let i = 0; i < pending.length; i++) {
+      let ready = true;
+      for (const dep of pending[i].deps) {
+        let waiting = false;
+        for (const other of pending) {
+          if (other.key === dep) { waiting = true; break; }
+        }
+        if (waiting) { ready = false; break; }
+      }
+      if (ready) { picked = i; break; }
+    }
+    if (picked < 0) {
+      throw new Error("cannot install: the package's build has a dependency cycle");
+    }
+    const unit = pending[picked];
+    pending.splice(picked, 1);
+    fs.mkdir(u.dir(unit.artifact), { recursive: true });
+    const r = u.captureEnv(compiler, b.argsFor(unit), unit.pkgDir, buildEnv(prefix));
+    if (r.code !== 0) {
+      let detail = r.err + r.out;
+      if (detail.length === 0) { detail = "the compiler exited " + String(r.code) + " with no diagnostics\n"; }
+      throw new Error("cannot install: building " + unit.label + " failed:\n" + detail.trim());
+    }
+    if (unit.action === "check") {
+      fs.writeFile(unit.artifact, unit.fp + "\n");
+    } else if (!fs.exists(unit.artifact)) {
+      throw new Error("cannot install: the compiler exited 0 but wrote no " + unit.artifact);
+    }
+    done.set(unit.key, "ok");
+  }
+}
+
+// Builds a missing bin from the store entry the lock pins, in a work copy so
+// the store tree keeps matching its digest. Returns the built file's path.
+fn buildPackageBin(ctx: Ctx, prefix: string, p: Locked, dir: string, bin: string): string {
+  const problem = st.check(p.name, p.version, p.sha256, p.tree);
+  if (problem.length > 0) {
+    throw new Error("cannot install " + p.name + ": " + problem);
+  }
+  const work = packageWorkDir(prefix, p);
+  if (!fs.exists(u.join(work, "package.tdm")) && !fs.exists(u.join(work, "loki.toon"))) {
+    if (fs.exists(work)) { fs.rm(work, { recursive: true, force: true }); }
+    copyTree(dir, work);
+  }
+  const m = mf.load(work);
+  let profile = ctx.opts.profile;
+  if (u.startsWith(bin, "build/")) {
+    const rest = bin.slice(6);
+    const slash = rest.indexOf("/");
+    if (slash > 0) { profile = rest.slice(0, slash); }
+  }
+  let wantTarget = "";
+  for (const t of m.targets) {
+    if (t.kind !== "binary") { continue; }
+    for (const s of t.sources) {
+      const artifact = "build/" + profile + "/" + m.name + "/" + t.name + "/" + g.slug(s) + ".bin";
+      if (artifact === u.clean(bin)) { wantTarget = t.name; }
+    }
+  }
+  if (wantTarget.length === 0) {
+    throw new Error("cannot install " + p.name + ": " + bin + " is not in the package and no binary target builds it");
+  }
+  const picked = toolchain.resolve(ctx.opts.dir);
+  toolchain.requireSupported(picked.version);
+  const deps = dependencyLock(ctx.locked, p);
+  ensureFarm(m, deps);
+  const plan = g.plan(m, deps, g.options(profile, wantTarget, false, picked.version));
+  const state = b.loadState(plan.buildDir);
+  const stale = b.stale(plan, state, ctx.opts.force);
+  if (stale.length > 0) { runUnitsSync(stale, picked.bin, farmDir(m)); }
+  b.saveState(plan.buildDir, plan.units);
+  const artifact = u.join(work, bin);
+  if (!fs.exists(artifact)) {
+    throw new Error("cannot install " + p.name + ": building " + wantTarget + " wrote no " + bin);
+  }
+  return artifact;
+}
+
+export fn installOne(ctx: Ctx, prefix: string, pkg: string, dir: string, bins: string[], links: string[], entry: Locked): void {
   if (bins.length === 0) { return; }
   const apps = u.join(prefix, "apps/" + pkg);
   fs.mkdir(apps, { recursive: true });
   fs.mkdir(u.join(prefix, "bin"), { recursive: true });
   for (const b of bins) {
-    const src = u.join(dir, b);
+    let src = u.join(dir, b);
     if (!fs.exists(src)) {
-      throw new Error("cannot install " + pkg + ": " + b + " is not there (run `loki build` first)");
+      if (entry.name.length === 0) {
+        throw new Error("cannot install " + pkg + ": " + b + " is not there (run `loki build` first)");
+      }
+      src = buildPackageBin(ctx, prefix, entry, dir, b);
     }
     const dest = u.join(apps, u.base(b));
     fs.cp(src, dest);
@@ -976,7 +1110,7 @@ fn withBins(ctx: Ctx, run: string): string {
   const prefix = installRoot(ctx).binRoot;
   const root = ctx.root;
   if (root.bins.length > 0) {
-    if (run === "install") { installOne(prefix, root.name, root.dir, root.bins, root.links); }
+    if (run === "install") { installOne(ctx, prefix, root.name, root.dir, root.bins, root.links, noEntry()); }
     if (run === "verify") {
       const problem = badLink(prefix, root.name, root.bins, root.links);
       if (problem.length > 0) { return root.name + ": " + problem; }
@@ -986,7 +1120,7 @@ fn withBins(ctx: Ctx, run: string): string {
   for (const dir of root.depDirs) {
     const dep = mf.load(dir);
     if (dep.bins.length === 0) { continue; }
-    if (run === "install") { installOne(prefix, dep.name, dep.dir, dep.bins, dep.links); }
+    if (run === "install") { installOne(ctx, prefix, dep.name, dep.dir, dep.bins, dep.links, noEntry()); }
     if (run === "verify") {
       const problem = badLink(prefix, dep.name, dep.bins, dep.links);
       if (problem.length > 0) { return dep.name + ": " + problem; }
@@ -995,7 +1129,7 @@ fn withBins(ctx: Ctx, run: string): string {
   for (const p of ctx.locked.packages) {
     if (p.bins.length === 0) { continue; }
     const dir = st.entryDir(p.sha256);
-    if (run === "install") { installOne(prefix, p.name, dir, p.bins, p.links); }
+    if (run === "install") { installOne(ctx, prefix, p.name, dir, p.bins, p.links, p); }
     if (run === "verify") {
       const problem = badLink(prefix, p.name, p.bins, p.links);
       if (problem.length > 0) { return p.name + ": " + problem; }
@@ -1204,10 +1338,11 @@ fn resetInstalledLinks(ctx: Ctx, locked: Lock): void {
 // are new in `fresh` compared with `previous`.
 fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
   const root = installRoot(ctx);
+  const c: Ctx = { root: ctx.root, locked: fresh, opts: ctx.opts };
   for (const p of fresh.paths) {
     if (lockHasPath(previous, p.name)) { continue; }
     const dep = mf.load(p.dir);
-    if (dep.bins.length > 0) { installOne(root.binRoot, dep.name, dep.dir, dep.bins, dep.links); }
+    if (dep.bins.length > 0) { installOne(c, root.binRoot, dep.name, dep.dir, dep.bins, dep.links, noEntry()); }
     installModule(root, dep);
   }
   for (const p of fresh.packages) {
@@ -1215,7 +1350,7 @@ fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
     for (const q of previous.packages) { if (q.name === p.name) { old = q.version; } }
     if (old === p.version) { continue; }
     const dir = st.entryDir(p.sha256);
-    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (p.bins.length > 0) { installOne(c, root.binRoot, p.name, dir, p.bins, p.links, p); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
 }
@@ -1225,14 +1360,16 @@ fn installChanged(ctx: Ctx, previous: Lock, fresh: Lock): void {
 // refreshed resolution no longer needs.
 fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
   const root = installRoot(ctx);
+  const c: Ctx = { root: ctx.root, locked: fresh, opts: ctx.opts };
   for (const p of previous.packages) {
     let found = false;
     let nextVersion = "";
     let nextSha = "";
     let nextBins: string[] = [];
     let nextLinks: string[] = [];
+    let nextEntry = noEntry();
     for (const q of fresh.packages) {
-      if (q.name === p.name) { found = true; nextVersion = q.version; nextSha = q.sha256; nextBins = q.bins; nextLinks = q.links; }
+      if (q.name === p.name) { found = true; nextVersion = q.version; nextSha = q.sha256; nextBins = q.bins; nextLinks = q.links; nextEntry = q; }
     }
     if (!found) {
       removeInstalled(ctx, p.name, p.bins, p.links);
@@ -1241,13 +1378,13 @@ fn refreshInstalled(ctx: Ctx, previous: Lock, fresh: Lock): void {
     if (nextVersion === p.version && sameStrings(p.bins, nextBins) && sameStrings(p.links, nextLinks)) { continue; }
     uninstallOne(root.binRoot, p.name, p.bins, p.links);
     const dir = st.entryDir(nextSha);
-    if (nextBins.length > 0) { installOne(root.binRoot, p.name, dir, nextBins, nextLinks); }
+    if (nextBins.length > 0) { installOne(c, root.binRoot, p.name, dir, nextBins, nextLinks, nextEntry); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
   for (const p of fresh.packages) {
     if (lockHasPackage(previous, p.name)) { continue; }
     const dir = st.entryDir(p.sha256);
-    if (p.bins.length > 0) { installOne(root.binRoot, p.name, dir, p.bins, p.links); }
+    if (p.bins.length > 0) { installOne(c, root.binRoot, p.name, dir, p.bins, p.links, p); }
     if (fs.exists(u.join(dir, "package.tdm"))) { installModule(root, mf.load(dir)); }
   }
 }
